@@ -60,6 +60,7 @@ struct PairedDeviceRow: View {
                     RoundedRectangle(cornerRadius: DesignTokens.Dimensions.buttonRadius)
                         .strokeBorder(DesignTokens.Colors.glassRowBorder, lineWidth: 0.5)
                 )
+                .popupTooltip("连接此蓝牙设备", "Connect Bluetooth Device")
             }
         }
         .frame(height: DesignTokens.Dimensions.rowContentHeight)

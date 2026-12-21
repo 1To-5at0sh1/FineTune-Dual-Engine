@@ -273,7 +273,7 @@ struct MenuBarPopupView: View {
             minHeight: DesignTokens.Dimensions.minTouchTarget
         )
         .contentShape(Rectangle())
-        .help("FineTune Dual Engine v\(ver) OTA update available — click to install")
+        .popupTooltip("发现新版本 v\(ver)，点击更新", "Install Update v\(ver)")
     }
 
     // MARK: - Direct Hardware Passthrough Button (Zero-Dot HAL Mode)
@@ -296,9 +296,10 @@ struct MenuBarPopupView: View {
             minHeight: DesignTokens.Dimensions.minTouchTarget
         )
         .contentShape(Rectangle())
-        .help(active
-            ? "Direct Hardware Passthrough active — click to resume Zero-Dot per-app mixing"
-            : "Temporarily bypass FineTune Audio for ultra-low-latency calls / AirPods")
+        .popupTooltip(
+            active ? "恢复独立音量与 EQ 混音" : "硬件直通（暂停混音与 EQ）",
+            active ? "Resume Per-App Mixing" : "Hardware Passthrough (Bypass Mixer)"
+        )
     }
 
     // MARK: - Edit Priority Button
@@ -320,7 +321,10 @@ struct MenuBarPopupView: View {
         )
         .contentShape(Rectangle())
         .animation(.spring(response: 0.3, dampingFraction: 0.75), value: isEditingDevicePriority)
-        .help(isEditingDevicePriority ? "Done reordering" : "Reorder devices")
+        .popupTooltip(
+            isEditingDevicePriority ? "完成编辑" : "调整设备优先级与隐藏应用",
+            isEditingDevicePriority ? "Done Editing" : "Reorder Devices & Hide Apps"
+        )
     }
 
     // MARK: - Settings Button
@@ -339,6 +343,7 @@ struct MenuBarPopupView: View {
             minHeight: DesignTokens.Dimensions.minTouchTarget
         )
         .contentShape(Rectangle())
+        .popupTooltip("打开设置", "Open Settings")
     }
 
     /// Handles Escape key: closes EQ first, then dismisses the popup.
@@ -419,7 +424,6 @@ struct MenuBarPopupView: View {
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                 .glassButtonStyle()
                 .accessibilityLabel("Quit FineTune Dual Engine")
-                .help("Quit FineTune Dual Engine (⌘Q)")
             }
         }
     }
@@ -470,6 +474,7 @@ struct MenuBarPopupView: View {
         }
         .font(.system(size: 11))
         .foregroundStyle(DesignTokens.Colors.textSecondary)
+        .popupTooltip("当前默认输出与输入设备", "Current Default Devices")
     }
 
     // MARK: - Device Toggle
@@ -501,7 +506,7 @@ struct MenuBarPopupView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("Output Devices")
+            .popupTooltip("切换管理输出设备", "Output Devices")
 
             // Input (mic) button
             Button {
@@ -524,7 +529,7 @@ struct MenuBarPopupView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("Input Devices")
+            .popupTooltip("切换管理输入麦克风", "Input Devices")
         }
         .padding(3)
         .background(

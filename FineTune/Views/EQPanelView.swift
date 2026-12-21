@@ -65,6 +65,10 @@ struct EQPanelView: View {
                         .font(DesignTokens.Typography.pickerText)
                         .foregroundStyle(.primary)
                 }
+                .popupTooltip(
+                    settings.isEnabled ? "关闭均衡器" : "开启均衡器",
+                    settings.isEnabled ? "Disable Equalizer" : "Enable Equalizer"
+                )
 
                 if isRenaming {
                     renamePresetField
@@ -98,6 +102,7 @@ struct EQPanelView: View {
                         onDeleteUserPreset: onDeleteUserPreset,
                         onRenameUserPreset: onRenameUserPreset
                     )
+                    .popupTooltip("选择均衡器预设", "Choose EQ Preset")
                 }
             }
             .zIndex(1)  // Ensure dropdown renders above sliders
@@ -151,7 +156,7 @@ struct EQPanelView: View {
                 .foregroundStyle(DesignTokens.Colors.interactiveDefault)
         }
         .buttonStyle(.plain)
-        .help("Save current EQ as preset")
+        .popupTooltip("保存当前曲线为预设", "Save Custom Preset")
         .accessibilityLabel("Save current EQ curve as a new preset")
     }
 
@@ -179,7 +184,7 @@ struct EQPanelView: View {
             }
             .buttonStyle(.plain)
             .disabled(savePresetName.trimmingCharacters(in: .whitespaces).isEmpty)
-            .help("Save preset")
+            .popupTooltip("确认保存", "Save Preset")
             .accessibilityLabel("Confirm save preset")
 
             Button {
@@ -190,7 +195,7 @@ struct EQPanelView: View {
                     .foregroundStyle(DesignTokens.Colors.textTertiary)
             }
             .buttonStyle(.plain)
-            .help("Cancel")
+            .popupTooltip("取消", "Cancel")
             .accessibilityLabel("Cancel saving preset")
         }
         .padding(.horizontal, DesignTokens.Spacing.sm)
@@ -242,7 +247,7 @@ struct EQPanelView: View {
                 .foregroundStyle(DesignTokens.Colors.interactiveDefault)
         }
         .buttonStyle(.plain)
-        .help("Rename preset")
+        .popupTooltip("重命名预设", "Rename Preset")
         .accessibilityLabel("Rename current preset")
     }
 
@@ -270,7 +275,7 @@ struct EQPanelView: View {
             }
             .buttonStyle(.plain)
             .disabled(renamePresetName.trimmingCharacters(in: .whitespaces).isEmpty)
-            .help("Confirm rename")
+            .popupTooltip("确认修改", "Confirm Rename")
             .accessibilityLabel("Confirm rename preset")
 
             Button {
@@ -281,7 +286,7 @@ struct EQPanelView: View {
                     .foregroundStyle(DesignTokens.Colors.textTertiary)
             }
             .buttonStyle(.plain)
-            .help("Cancel")
+            .popupTooltip("取消", "Cancel")
             .accessibilityLabel("Cancel renaming preset")
         }
         .padding(.horizontal, DesignTokens.Spacing.sm)

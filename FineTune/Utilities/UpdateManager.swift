@@ -107,11 +107,11 @@ final class UpdateManager: NSObject, ObservableObject {
     @Published var gitHubRepo: String
 
     var currentVersionString: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.9.8"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.9.9"
     }
 
     var currentBuildString: String {
-        Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "8"
+        Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "9"
     }
 
     var hasUpdateAvailable: Bool {

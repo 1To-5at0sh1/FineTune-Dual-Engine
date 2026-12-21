@@ -59,6 +59,7 @@ struct DeviceEditRow<ExpandedContent: View>: View {
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(DesignTokens.Colors.textTertiary)
                 .frame(width: 16)
+                .popupTooltip("拖动调整优先级", "Drag to Reorder")
 
             EditablePriority(
                 index: priorityIndex,
@@ -129,7 +130,7 @@ struct DeviceEditRow<ExpandedContent: View>: View {
         .buttonStyle(.plain)
         .onHover { isIconHovered = $0 }
         .animation(DesignTokens.Animation.hover, value: isIconHovered)
-        .help("Change icon")
+        .popupTooltip("更换设备图标", "Change Device Icon")
         .accessibilityLabel("Change icon")
         .popover(isPresented: $showingIconPicker, arrowEdge: .bottom) {
             DeviceIconPicker(
@@ -163,9 +164,9 @@ struct DeviceEditRow<ExpandedContent: View>: View {
         }
         .buttonStyle(.plain)
         .disabled(isDefault)
-        .help(isDefault
-            ? "Cannot hide the default device"
-            : (isHidden ? "Show in main view" : "Hide from main view")
+        .popupTooltip(
+            isDefault ? "默认设备不可隐藏" : (isHidden ? "在列表中显示" : "从列表中隐藏"),
+            isDefault ? "Default Device Always Shown" : (isHidden ? "Show Device" : "Hide Device")
         )
         .accessibilityLabel(isHidden ? "Show in main view" : "Hide from main view")
     }
@@ -194,7 +195,7 @@ struct DeviceEditRow<ExpandedContent: View>: View {
         }
         .buttonStyle(.plain)
         .onHover { isInfoButtonHovered = $0 }
-        .help(isExpanded ? "Close device inspector" : "Device inspector")
+        .popupTooltip(isExpanded ? "关闭设备详情" : "查看采样率与设备详情", isExpanded ? "Close Device Info" : "Device Info & Sample Rate")
         .accessibilityLabel(isExpanded ? "Close device inspector" : "Open device inspector")
         .animation(.spring(response: 0.3, dampingFraction: 0.75), value: isExpanded)
         .animation(DesignTokens.Animation.hover, value: isInfoButtonHovered)
@@ -269,6 +270,7 @@ private struct EditablePriority: View {
         .frame(width: 16, alignment: .center)
         .contentShape(Rectangle())
         .onTapGesture { if !isEditing { startEditing() } }
+        .popupTooltip(isEditing ? "" : FTTooltip.text("点击输入优先级序号", "Click to Edit Priority"))
         .accessibilityAddTraits(.isButton)
         .accessibilityLabel("Edit priority position")
         .onHover { hovering in

@@ -87,6 +87,10 @@ struct InputDeviceRow: View {
     private var deviceHeader: some View {
         HStack(spacing: DesignTokens.Spacing.sm) {
             DeviceBadge(icon: displayIcon, isSelected: isDefault, fallbackSymbol: "mic")
+                .popupTooltip(
+                    isDefault ? "当前默认麦克风" : "点击设为默认麦克风",
+                    isDefault ? "Default Input Device" : "Set as Default Input"
+                )
 
             // Device name
             Text(device.name)

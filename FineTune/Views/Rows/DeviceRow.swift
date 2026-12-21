@@ -146,6 +146,10 @@ struct DeviceRow: View {
             // badge plus bold device name; the row-level gesture in `body`
             // handles tap-to-set-default.
             DeviceBadge(icon: displayIcon, isSelected: isDefault)
+                .popupTooltip(
+                    isDefault ? "当前默认输出设备" : "点击设为默认输出",
+                    isDefault ? "Default Output Device" : "Set as Default Output"
+                )
 
             // Device name + optional AutoEQ profile subtitle + AutoEQ picker
             HStack(spacing: DesignTokens.Spacing.xs) {

@@ -20,8 +20,8 @@ struct MuteButton: View {
             mutedIcon: "speaker.slash.fill",
             unmutedIcon: VolumeBucket.bucket(for: Float(levelFraction)).symbolName,
             layoutReferenceIcon: "speaker.wave.3.fill",
-            mutedHelp: "Unmute",
-            unmutedHelp: "Mute",
+            mutedHelp: FTTooltip.text("取消静音", "Unmute"),
+            unmutedHelp: FTTooltip.text("静音", "Mute"),
             action: action
         )
     }
@@ -39,8 +39,8 @@ struct InputMuteButton: View {
             mutedIcon: "mic.slash.fill",
             unmutedIcon: "mic.fill",
             layoutReferenceIcon: nil,
-            mutedHelp: "Unmute microphone",
-            unmutedHelp: "Mute microphone",
+            mutedHelp: FTTooltip.text("取消麦克风静音", "Unmute Microphone"),
+            unmutedHelp: FTTooltip.text("麦克风静音", "Mute Microphone"),
             action: action
         )
     }
@@ -85,7 +85,7 @@ private struct BaseMuteButton: View {
         .onHover { hovering in
             isHovered = hovering
         }
-        .help(isMuted ? mutedHelp : unmutedHelp)
+        .popupTooltip(isMuted ? mutedHelp : unmutedHelp)
         .animation(.spring(response: 0.25, dampingFraction: 0.5), value: isPulsing)
         .animation(DesignTokens.Animation.hover, value: isHovered)
         .onChange(of: isMuted) { _, _ in

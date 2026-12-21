@@ -154,7 +154,7 @@ struct AppRowControls: View {
             .buttonStyle(.plain)
             .accessibilityLabel(isEQExpanded ? "Close Equalizer" : "Equalizer")
             .onHover { isEQButtonHovered = $0 }
-            .help(isEQExpanded ? "Close Equalizer" : "Equalizer")
+            .popupTooltip(isEQExpanded ? "收起均衡器" : "均衡器（10 段 EQ）", isEQExpanded ? "Close Equalizer" : "10-Band Equalizer")
             .animation(.spring(response: 0.3, dampingFraction: 0.75), value: isEQExpanded)
             .animation(DesignTokens.Animation.hover, value: isEQButtonHovered)
         }

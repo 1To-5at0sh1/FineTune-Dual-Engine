@@ -9,7 +9,7 @@
 #   make app              # Build "./build/FineTune Dual Engine.app"
 #   make install          # Install driver + install "/Applications/FineTune Dual Engine.app" (migrating old FineTune.app)
 #   make package-ota      # Package OTA .zip + .dmg + SHA256SUMS.txt in ./build/
-#   make publish-github   # Push repo + v1.9.8 tag to GitHub (triggers automated GitHub Actions OTA release)
+#   make publish-github   # Push repo + v1.9.9 tag to GitHub (triggers automated GitHub Actions OTA release)
 #   make test             # Run C11 lock-free SPMC & 10-min +150 ppm crystal-drift verification test
 
 SHELL := /bin/bash

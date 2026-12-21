@@ -57,6 +57,10 @@ struct ModeToggle: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .popupTooltip(
+            optionMode == .single ? "单设备独立输出" : "多设备同时输出",
+            optionMode == .single ? "Single Output Device" : "Multiple Output Devices"
+        )
         .whenHovered { hovering in
             withAnimation(DesignTokens.Animation.hover) {
                 hoveredOption = hovering ? optionMode : nil

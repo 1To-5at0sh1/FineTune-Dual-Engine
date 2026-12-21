@@ -48,7 +48,7 @@ struct AppEditRow: View {
                 }
                 .buttonStyle(.plain)
                 .onHover { isPinHovered = $0 }
-                .help(isPinned ? "Unpin app" : "Pin app")
+                .popupTooltip(isPinned ? "取消常驻显示" : "常驻显示在列表中", isPinned ? "Unpin App" : "Pin App to List")
                 .animation(DesignTokens.Animation.quick, value: isPinHovered)
             }
 
@@ -69,7 +69,7 @@ struct AppEditRow: View {
             }
             .buttonStyle(.plain)
             .onHover { isEyeHovered = $0 }
-            .help(isIgnored ? "Stop ignoring" : "Ignore app")
+            .popupTooltip(isIgnored ? "恢复接管此应用音频" : "忽略此应用音频", isIgnored ? "Restore App Audio" : "Ignore App Audio")
             .animation(DesignTokens.Animation.quick, value: isEyeHovered)
         }
         .frame(height: DesignTokens.Dimensions.rowContentHeight)

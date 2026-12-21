@@ -274,7 +274,7 @@ struct DevicePicker: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(triggerText)
+        .popupTooltip("切换此应用输出设备（\(triggerText)）", "Output Device: \(triggerText)")
         .onHover { isButtonHovered = $0 }
         .animation(DesignTokens.Animation.hover, value: isButtonHovered)
     }

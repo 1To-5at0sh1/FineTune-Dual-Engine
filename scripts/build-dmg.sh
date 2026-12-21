@@ -24,7 +24,7 @@ if [[ ! -d "${APP_BUNDLE}" ]]; then
     exit 1
 fi
 
-VERSION="$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "${APP_BUNDLE}/Contents/Info.plist" 2>/dev/null || echo "${APP_VERSION:-1.9.8}")"
+VERSION="$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "${APP_BUNDLE}/Contents/Info.plist" 2>/dev/null || echo "${APP_VERSION:-1.9.9}")"
 
 ZIP_NAME="FineTune-Dual-Engine-v${VERSION}-macOS.zip"
 DMG_NAME="FineTune-Dual-Engine-v${VERSION}.dmg"

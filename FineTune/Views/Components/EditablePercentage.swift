@@ -91,6 +91,7 @@ struct EditablePercentage: View {
         .frame(width: DesignTokens.Dimensions.percentageWidth, alignment: .trailing)
         .contentShape(Rectangle())
         .onTapGesture { if !isEditing { startEditing() } }
+        .popupTooltip(isVisuallyEditing ? "" : FTTooltip.text("点击输入音量百分比", "Click to Type Volume %"))
         .accessibilityAddTraits(.isButton)
         .accessibilityLabel("Edit volume percentage")
         .onHover { hovering in

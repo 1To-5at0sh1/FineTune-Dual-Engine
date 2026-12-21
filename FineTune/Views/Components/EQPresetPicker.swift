@@ -163,7 +163,7 @@ private struct UserPresetItemView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Delete preset \(item.name)")
-                .help("Delete preset")
+                .popupTooltip("删除此预设", "Delete Preset")
             }
         }
         .whenHovered { isHovered = $0 }
