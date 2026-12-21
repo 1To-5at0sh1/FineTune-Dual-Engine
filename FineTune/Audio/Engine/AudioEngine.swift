@@ -766,11 +766,14 @@ final class AudioEngine {
 
         if halDriverManager.isDriverLoaded && !isHALHardwarePassthrough {
             processMonitor.start()
+            // Start SHM segment, verify 'ftdg' driver handshake, and warm up physical AUHAL speaker renderer
+            // BEFORE switching CoreAudio default output to FineTune Audio so zero startup frames are dropped.
+            _ = halRouter.start()
             if let realDVM = deviceVolumeMonitor as? DeviceVolumeMonitor {
                 _ = realDVM.engageVirtualDefaultRedirection(virtualDeviceID: halDriverManager.virtualDeviceID)
             }
             lastConfirmedDefaultUID = deviceVolumeMonitor.defaultDeviceUID
-            _ = halRouter.start()
+            halRouter.reconcileRenderers()
             halRouter.syncVirtualVolumeFromActivePhysicalDefault()
             applyPersistedSettings()
         } else {

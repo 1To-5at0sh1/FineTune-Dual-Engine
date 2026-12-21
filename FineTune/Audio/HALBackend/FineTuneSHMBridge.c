@@ -1,7 +1,7 @@
 /*
  * FineTuneSHMBridge.c
- * Implements XNU/POSIX shared memory setup and the real-time lock-free SPMC
- * Hermite cubic adaptive resampler (ASRC) for clock-drift compensation.
+ * Implements Seatbelt-compatible file/POSIX shared memory setup and the real-time
+ * lock-free SPMC Hermite cubic adaptive resampler (ASRC) for clock-drift compensation.
  */
 
 #define _DARWIN_C_SOURCE
@@ -20,8 +20,13 @@
 #include <unistd.h>
 #include <errno.h>
 
+#ifndef O_NOFOLLOW
+#define O_NOFOLLOW 0
+#endif
+
 struct FTShmHandle {
     int          fd;
+    uint32_t     backend_id;
     FineTuneSHM* shm;
 };
 
@@ -40,7 +45,7 @@ uint64_t ft_monotonic_ns(void) {
 #endif
 }
 
-static void ft_init_shm_header(FineTuneSHM* shm) {
+static void ft_init_shm_header(FineTuneSHM* shm, uint32_t backend_id) {
     memset(shm, 0, sizeof(FineTuneSHM));
     shm->version     = FT_SHM_VERSION;
     shm->struct_size = (uint32_t)sizeof(FineTuneSHM);
@@ -49,53 +54,142 @@ static void ft_init_shm_header(FineTuneSHM* shm) {
     shm->channels    = FT_CHANNELS;
 
     atomic_init(&shm->host_pid, 0);
+    atomic_init(&shm->active_backend, backend_id);
     atomic_init(&shm->host_heartbeat_ns, 0);
+    atomic_init(&shm->driver_heartbeat_ns, 0);
     atomic_init(&shm->driver_sample_rate, 48000.0);
     atomic_init(&shm->master_volume_scalar, 1.0f);
     atomic_init(&shm->master_muted, 0);
+    atomic_init(&shm->active_clients, 0);
     atomic_init(&shm->volume_change_seq, 1);
+    atomic_init(&shm->start_io_calls, 0);
+    atomic_init(&shm->process_output_calls, 0);
+    atomic_init(&shm->write_mix_calls, 0);
     atomic_init(&shm->dropped_overflow_frames, 0);
+    atomic_init(&shm->overflow_slot.state, 1u);
 
     atomic_thread_fence(memory_order_release);
     shm->magic = FT_SHM_MAGIC;
 }
 
-FTShmHandle* ft_shm_open_host(int32_t host_pid) {
-    mode_t old_mask = umask(0);
-    int fd = shm_open(FT_SHM_NAME, O_CREAT | O_RDWR, 0666);
-    umask(old_mask);
-    if (fd < 0) {
-        return NULL;
+static const char* ft_backend_file_path(uint32_t backend_id) {
+    switch (backend_id) {
+        case FT_SHM_BACKEND_TMP_FILE:
+            return FT_SHM_TMP_PATH;
+        case FT_SHM_BACKEND_PREFS_FILE:
+            return FT_SHM_PREFS_PATH;
+        default:
+            return NULL;
     }
+}
+
+static int ft_open_and_size_file(const char* path, bool* out_newly_sized) {
+    *out_newly_sized = false;
+
+    /*
+     * CRITICAL FOR macOS STICKY-BIT /private/tmp & CROSS-UID ACCESS:
+     * Always attempt O_RDWR WITHOUT O_CREAT first! On modern XNU, passing O_CREAT
+     * on an already-existing file in a sticky directory owned by another UID fails
+     * with EACCES, whereas O_RDWR succeeds whenever mode is 0666.
+     */
+    int fd = open(path, O_RDWR | O_NOFOLLOW);
+    if (fd < 0 && errno == ENOENT) {
+        mode_t old_mask = umask(0);
+        fd = open(path, O_CREAT | O_RDWR | O_NOFOLLOW, 0666);
+        umask(old_mask);
+    }
+    if (fd < 0) {
+        return -1;
+    }
+
+    /* Best-effort explicit 0666 so _coreaudiod (UID 202) always has write permission */
+    (void)fchmod(fd, 0666);
+
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+        close(fd);
+        return -1;
+    }
+
+    if ((size_t)st.st_size != sizeof(FineTuneSHM)) {
+        /*
+         * Resize in-place (preserving inode!) whenever possible so an already-mapped
+         * driver in Core-Audio-Driver-Service.helper never ends up on an unlinked inode.
+         */
+        if (ftruncate(fd, (off_t)sizeof(FineTuneSHM)) != 0) {
+            close(fd);
+            return -1;
+        }
+        *out_newly_sized = true;
+    }
+
+    return fd;
+}
+
+static int ft_open_and_size_posix_shm(const char* name, bool* out_newly_sized) {
+    *out_newly_sized = false;
+
+    int fd = shm_open(name, O_RDWR, 0);
+    if (fd < 0 && errno == ENOENT) {
+        mode_t old_mask = umask(0);
+        fd = shm_open(name, O_CREAT | O_RDWR, 0666);
+        umask(old_mask);
+    }
+    if (fd < 0) {
+        return -1;
+    }
+
+    (void)fchmod(fd, 0666);
 
     struct stat st;
     if (fstat(fd, &st) != 0) {
         close(fd);
-        return NULL;
+        return -1;
     }
 
-    bool newly_sized = false;
     if (st.st_size == 0) {
         if (ftruncate(fd, (off_t)sizeof(FineTuneSHM)) != 0) {
             if (fstat(fd, &st) != 0 || (size_t)st.st_size < sizeof(FineTuneSHM)) {
                 close(fd);
-                return NULL;
+                return -1;
             }
         } else {
-            newly_sized = true;
+            *out_newly_sized = true;
         }
     } else if ((size_t)st.st_size != sizeof(FineTuneSHM)) {
         close(fd);
-        shm_unlink(FT_SHM_NAME);
-        old_mask = umask(0);
-        fd = shm_open(FT_SHM_NAME, O_CREAT | O_RDWR, 0666);
+        (void)shm_unlink(name);
+        mode_t old_mask = umask(0);
+        fd = shm_open(name, O_CREAT | O_RDWR, 0666);
         umask(old_mask);
-        if (fd < 0) return NULL;
+        if (fd < 0) return -1;
+        (void)fchmod(fd, 0666);
         if (ftruncate(fd, (off_t)sizeof(FineTuneSHM)) != 0) {
             close(fd);
-            return NULL;
+            return -1;
         }
-        newly_sized = true;
+        *out_newly_sized = true;
+    }
+
+    return fd;
+}
+
+FTShmHandle* ft_shm_open_host_backend(int32_t host_pid, uint32_t backend_id) {
+    int fd = -1;
+    bool newly_sized = false;
+
+    if (backend_id == FT_SHM_BACKEND_TMP_FILE || backend_id == FT_SHM_BACKEND_PREFS_FILE) {
+        const char* path = ft_backend_file_path(backend_id);
+        if (!path) return NULL;
+        fd = ft_open_and_size_file(path, &newly_sized);
+    } else if (backend_id == FT_SHM_BACKEND_POSIX_AUDIOIO) {
+        fd = ft_open_and_size_posix_shm(FT_SHM_POSIX_NAME, &newly_sized);
+    } else {
+        return NULL;
+    }
+
+    if (fd < 0) {
+        return NULL;
     }
 
     void* ptr = mmap(NULL, sizeof(FineTuneSHM), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
@@ -105,8 +199,14 @@ FTShmHandle* ft_shm_open_host(int32_t host_pid) {
     }
 
     FineTuneSHM* shm = (FineTuneSHM*)ptr;
-    if (newly_sized || shm->magic != FT_SHM_MAGIC || shm->version != FT_SHM_VERSION) {
-        ft_init_shm_header(shm);
+    if (newly_sized ||
+        shm->magic != FT_SHM_MAGIC ||
+        shm->version != FT_SHM_VERSION ||
+        shm->struct_size != (uint32_t)sizeof(FineTuneSHM)) {
+        ft_init_shm_header(shm, backend_id);
+    } else {
+        atomic_store_explicit(&shm->active_backend, backend_id, memory_order_relaxed);
+        atomic_store_explicit(&shm->overflow_slot.state, 1u, memory_order_release);
     }
 
     if (host_pid > 0) {
@@ -120,13 +220,19 @@ FTShmHandle* ft_shm_open_host(int32_t host_pid) {
         close(fd);
         return NULL;
     }
-    handle->fd  = fd;
-    handle->shm = shm;
+    handle->fd         = fd;
+    handle->backend_id = backend_id;
+    handle->shm        = shm;
     return handle;
+}
+
+FTShmHandle* ft_shm_open_host(int32_t host_pid) {
+    return ft_shm_open_host_backend(host_pid, FT_SHM_BACKEND_TMP_FILE);
 }
 
 void ft_shm_close_host(FTShmHandle* handle, bool unlink_segment) {
     if (!handle) return;
+    uint32_t backend_id = handle->backend_id;
     if (handle->shm) {
         atomic_store_explicit(&handle->shm->host_heartbeat_ns, 0, memory_order_release);
         atomic_store_explicit(&handle->shm->host_pid, 0, memory_order_relaxed);
@@ -136,7 +242,12 @@ void ft_shm_close_host(FTShmHandle* handle, bool unlink_segment) {
         close(handle->fd);
     }
     if (unlink_segment) {
-        shm_unlink(FT_SHM_NAME);
+        if (backend_id == FT_SHM_BACKEND_TMP_FILE || backend_id == FT_SHM_BACKEND_PREFS_FILE) {
+            const char* path = ft_backend_file_path(backend_id);
+            if (path) (void)unlink(path);
+        } else if (backend_id == FT_SHM_BACKEND_POSIX_AUDIOIO) {
+            (void)shm_unlink(FT_SHM_POSIX_NAME);
+        }
     }
     free(handle);
 }
@@ -145,6 +256,26 @@ void ft_shm_touch_heartbeat(FTShmHandle* handle, int32_t host_pid) {
     if (!handle || !handle->shm) return;
     atomic_store_explicit(&handle->shm->host_pid, host_pid, memory_order_relaxed);
     atomic_store_explicit(&handle->shm->host_heartbeat_ns, ft_monotonic_ns(), memory_order_release);
+}
+
+uint32_t ft_shm_get_backend_id(const FTShmHandle* handle) {
+    if (!handle) return FT_SHM_BACKEND_NONE;
+    return handle->backend_id;
+}
+
+bool ft_shm_get_telemetry(const FTShmHandle* handle, FTShmTelemetry* out_telemetry) {
+    if (!handle || !handle->shm || !out_telemetry) return false;
+    const FineTuneSHM* shm = handle->shm;
+    out_telemetry->backend_id           = handle->backend_id;
+    out_telemetry->active_clients       = atomic_load_explicit(&shm->active_clients, memory_order_relaxed);
+    out_telemetry->host_pid             = atomic_load_explicit(&shm->host_pid, memory_order_relaxed);
+    out_telemetry->host_heartbeat_ns    = atomic_load_explicit(&shm->host_heartbeat_ns, memory_order_acquire);
+    out_telemetry->driver_heartbeat_ns  = atomic_load_explicit(&shm->driver_heartbeat_ns, memory_order_acquire);
+    out_telemetry->start_io_calls       = atomic_load_explicit(&shm->start_io_calls, memory_order_relaxed);
+    out_telemetry->process_output_calls = atomic_load_explicit(&shm->process_output_calls, memory_order_relaxed);
+    out_telemetry->write_mix_calls      = atomic_load_explicit(&shm->write_mix_calls, memory_order_relaxed);
+    out_telemetry->driver_sample_rate   = ft_shm_get_driver_sample_rate(handle);
+    return shm->magic == FT_SHM_MAGIC;
 }
 
 double ft_shm_get_driver_sample_rate(const FTShmHandle* handle) {
@@ -295,8 +426,9 @@ bool ft_shm_pull_resampled_stereo(const FTShmHandle* handle,
         reader->bound_generation = gen;
     }
 
+    /* 250 ms active producer window safely accommodates up to 4096-frame CoreAudio client IO buffers */
     uint64_t now_ns = ft_monotonic_ns();
-    bool producer_active = (now_ns >= last_ns) ? ((now_ns - last_ns) < 120000000ULL) : true;
+    bool producer_active = (now_ns >= last_ns) ? ((now_ns - last_ns) < 250000000ULL) : true;
 
     double driver_sr = ft_shm_get_driver_sample_rate(handle);
     if (physical_sample_rate < 8000.0) physical_sample_rate = driver_sr;

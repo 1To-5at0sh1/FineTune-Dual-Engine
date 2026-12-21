@@ -1,6 +1,6 @@
 /*
  * FineTuneHALDriver.c
- * Zero-Privacy-Dot Output-Only CoreAudio HAL AudioServerPlugIn for FineTune.
+ * Zero-Privacy-Dot Output-Only CoreAudio HAL AudioServerPlugIn for FineTune (Dual-Engine v1.9.7).
  *
  * Key Design Properties:
  *   1. Strict Output-Only Device (ZERO Input Streams) -> macOS never classifies this
@@ -8,9 +8,13 @@
  *   2. Per-Client Interception via kAudioServerPlugInIOOperationProcessOutput ->
  *      isolates each client PID's raw Float32 stereo PCM stream before mixing ->
  *      ZERO AudioHardwareCreateProcessTap -> ZERO Purple Dot, ZERO Audio Recording TCC.
- *   3. WriteMix Residual Fallback -> if >32 processes play audio concurrently,
- *      the 33rd+ processes fall through cleanly to overflow_slot so zero audio drops.
- *   4. Native F10/F11/F12 Media Keys -> exposes kAudioVolumeControlClassID &
+ *   3. WriteMix Gapless Fallback -> supports >32 concurrent clients AND automatically
+ *      handles any out-of-process host cycle where only WriteMix is invoked.
+ *   4. Seatbelt-Compatible 3-Tier Shared Memory Auto-Attach -> works inside macOS 26/27
+ *      com.apple.audio.Core-Audio-Driver-Service.helper sandbox (/private/tmp mmap,
+ *      /Library/Preferences/Audio mmap, and ^AudioIO POSIX SHM) with full active-client
+ *      backfill and CoreAudio custom-property ('ftdg') telemetry handshake.
+ *   5. Native F10/F11/F12 Media Keys -> exposes kAudioVolumeControlClassID &
  *      kAudioMuteControlClassID -> ZERO Accessibility TCC permission required.
  *
  * License: GPL-3.0
@@ -21,8 +25,11 @@
 #include <dispatch/dispatch.h>
 #include <mach/mach_time.h>
 #include <pthread.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -30,6 +37,10 @@
 #include <unistd.h>
 
 #include "../FineTune/Audio/HALBackend/FineTuneSHM.h"
+
+#ifndef O_NOFOLLOW
+#define O_NOFOLLOW 0
+#endif
 
 /* Static Object ID Tree (Output-Only: no input stream or input controls exist!) */
 enum {
@@ -75,25 +86,46 @@ static UInt64                    gTimestampCount    = 0;
 static Float64                   gPreviousTicks     = 0.0;
 static UInt64                    gClockSeed         = 1;
 
-/* Shared Memory Mapping */
+/* Shared Memory Mapping (atomic pointer read lock-free on RT thread, mutated under gStateMutex) */
 static int                       gShmFd            = -1;
-static FineTuneSHM*              gShm              = NULL;
+static uint32_t                  gShmBackend       = FT_SHM_BACKEND_NONE;
+static ino_t                     gShmInode         = 0;
+static _Atomic(FineTuneSHM*)     gShm              = NULL;
+static int                       gTmpOpenErrno     = 0;
+static int                       gPrefsOpenErrno   = 0;
+static int                       gPosixOpenErrno   = 0;
+
+static dispatch_queue_t          gMonitorQueue     = NULL;
+static dispatch_source_t         gMonitorTimer     = NULL;
+
+/* Real-time IO cycle counters (accessed exclusively on CoreAudio's device IO thread) */
+static uint32_t                  gCycleSlottedCount   = 0;
+static uint32_t                  gCycleUnslottedCount = 0;
 
 /* Fast lookup table: client_id -> slot index (0..FT_MAX_CLIENTS-1) */
 typedef struct {
     bool     in_use;
+    bool     io_running;
     UInt32   client_id;
     pid_t    pid;
+    uint32_t generation;
+    char     bundle_id[FT_BUNDLE_ID_MAX];
 } LocalClientEntry;
 
 static LocalClientEntry gLocalClients[FT_MAX_CLIENTS];
 
 /*==================================================================================================
- * Helpers: Clock, CFString +1 Ownership & Shared Memory
+ * Helpers: Clock, CFString +1 Ownership & Seatbelt-Compatible Shared Memory
  *==================================================================================================*/
 
 static inline uint64_t ft_driver_now_ns(void) {
+#ifdef __APPLE__
     return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
+#endif
 }
 
 static inline CFStringRef ft_retained_cfstr(CFStringRef str) {
@@ -131,75 +163,263 @@ static Float32 ft_db_to_scalar(Float32 db) {
     return sqrtf(norm);
 }
 
-/*
- * Opens or creates POSIX shared memory from inside _coreaudiod sandbox.
- * Safe to call during Initialize, AddDeviceClient, or StartIO (never called on RT thread).
- */
-static void ft_driver_ensure_shm_locked(void) {
-    if (gShm != NULL) return;
-
-    int fd = shm_open(FT_SHM_NAME, O_RDWR, 0);
-    if (fd < 0) {
-        mode_t old_mask = umask(0);
-        fd = shm_open(FT_SHM_NAME, O_CREAT | O_RDWR, 0666);
-        umask(old_mask);
-    }
-    if (fd < 0) return;
-
-    struct stat st;
-    if (fstat(fd, &st) != 0) {
-        close(fd);
-        return;
-    }
-
-    bool newly_sized = false;
-    if (st.st_size == 0) {
-        if (ftruncate(fd, (off_t)sizeof(FineTuneSHM)) != 0) {
-            if (fstat(fd, &st) != 0 || (size_t)st.st_size < sizeof(FineTuneSHM)) {
-                close(fd);
-                return;
-            }
-        } else {
-            newly_sized = true;
+static uint32_t ft_count_active_local_clients_locked(void) {
+    uint32_t count = 0;
+    for (UInt32 i = 0; i < FT_MAX_CLIENTS; ++i) {
+        if (gLocalClients[i].in_use) {
+            ++count;
         }
-    } else if ((size_t)st.st_size < sizeof(FineTuneSHM)) {
-        close(fd);
-        return;
+    }
+    return count;
+}
+
+/*
+ * Backfills all currently registered CoreAudio clients (including clients whose AddDeviceClient
+ * and StartIO occurred BEFORE FineTune.app launched or mapped shared memory) into FineTuneSHM.
+ * Must be called with gStateMutex held.
+ */
+static void ft_driver_sync_clients_to_shm_locked(FineTuneSHM* shm) {
+    if (shm == NULL) return;
+
+    uint32_t activeCount = 0;
+    for (UInt32 i = 0; i < FT_MAX_CLIENTS; ++i) {
+        FTClientSlot* slot = &shm->slots[i];
+        if (!gLocalClients[i].in_use) {
+            continue;
+        }
+        ++activeCount;
+
+        uint32_t curState = atomic_load_explicit(&slot->state, memory_order_acquire);
+        uint32_t curClient = atomic_load_explicit(&slot->client_id, memory_order_relaxed);
+        int32_t  curPid = atomic_load_explicit(&slot->pid, memory_order_relaxed);
+
+        if (curState == 0u ||
+            curClient != gLocalClients[i].client_id ||
+            curPid != (int32_t)gLocalClients[i].pid) {
+            atomic_store_explicit(&slot->state, 0u, memory_order_release);
+
+            memcpy(slot->bundle_id, gLocalClients[i].bundle_id, FT_BUNDLE_ID_MAX);
+            slot->bundle_id[FT_BUNDLE_ID_MAX - 1] = '\0';
+            memset(slot->pcm, 0, sizeof(slot->pcm));
+            slot->expected_sample_time = 0;
+
+            uint32_t gen = gLocalClients[i].generation;
+            if (gen == 0u) {
+                gen = atomic_load_explicit(&slot->generation, memory_order_relaxed) + 1u;
+                if (gen == 0u) gen = 1u;
+                gLocalClients[i].generation = gen;
+            }
+
+            atomic_store_explicit(&slot->client_id, gLocalClients[i].client_id, memory_order_relaxed);
+            atomic_store_explicit(&slot->pid, (int32_t)gLocalClients[i].pid, memory_order_relaxed);
+            atomic_store_explicit(&slot->write_seq, 0ULL, memory_order_relaxed);
+            atomic_store_explicit(&slot->last_host_time_ns, 0ULL, memory_order_relaxed);
+            atomic_store_explicit(&slot->driver_peak, 0.0f, memory_order_relaxed);
+            atomic_store_explicit(&slot->generation, gen, memory_order_release);
+            atomic_store_explicit(&slot->state, gLocalClients[i].io_running ? 2u : 1u, memory_order_release);
+        } else if (gLocalClients[i].io_running && curState == 1u) {
+            atomic_store_explicit(&slot->state, 2u, memory_order_release);
+        }
+    }
+
+    atomic_store_explicit(&shm->active_clients, activeCount, memory_order_relaxed);
+    atomic_store_explicit(&shm->overflow_slot.state, 1u, memory_order_release);
+}
+
+typedef struct {
+    FineTuneSHM* ptr;
+    int          fd;
+} FTRetiredShmCtx;
+
+static void ft_retired_shm_cleanup_f(void* rawCtx) {
+    FTRetiredShmCtx* ctx = (FTRetiredShmCtx*)rawCtx;
+    if (ctx == NULL) return;
+    if (ctx->ptr != NULL) {
+        munmap(ctx->ptr, sizeof(FineTuneSHM));
+    }
+    if (ctx->fd >= 0) {
+        close(ctx->fd);
+    }
+    free(ctx);
+}
+
+static void ft_driver_retire_shm_locked(void) {
+    FineTuneSHM* oldPtr = atomic_exchange_explicit(&gShm, NULL, memory_order_acq_rel);
+    int oldFd = gShmFd;
+    gShmFd      = -1;
+    gShmBackend = FT_SHM_BACKEND_NONE;
+    gShmInode   = 0;
+
+    if (oldPtr != NULL || oldFd >= 0) {
+        FTRetiredShmCtx* ctx = (FTRetiredShmCtx*)calloc(1, sizeof(FTRetiredShmCtx));
+        if (ctx != NULL) {
+            ctx->ptr = oldPtr;
+            ctx->fd  = oldFd;
+            /* Defer munmap by 2.0s so any in-flight real-time DoIOOperation completes safely */
+            dispatch_after_f(
+                dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)),
+                dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW, 0),
+                ctx,
+                ft_retired_shm_cleanup_f
+            );
+        }
+    }
+}
+
+static FineTuneSHM* ft_try_map_valid_host_fd(int fd, ino_t* out_inode) {
+    struct stat st;
+    if (fstat(fd, &st) != 0 || (size_t)st.st_size != sizeof(FineTuneSHM)) {
+        return NULL;
     }
 
     void* ptr = mmap(NULL, sizeof(FineTuneSHM), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (ptr == MAP_FAILED) {
-        close(fd);
+        return NULL;
+    }
+
+    FineTuneSHM* candidate = (FineTuneSHM*)ptr;
+    if (candidate->magic != FT_SHM_MAGIC ||
+        candidate->version != FT_SHM_VERSION ||
+        candidate->struct_size != (uint32_t)sizeof(FineTuneSHM)) {
+        munmap(ptr, sizeof(FineTuneSHM));
+        return NULL;
+    }
+
+    if (out_inode != NULL) {
+        *out_inode = st.st_ino;
+    }
+    return candidate;
+}
+
+/*
+ * Attaches to the Host-created shared memory segment from inside Core-Audio-Driver-Service.helper.
+ * Probes 3 ordered Seatbelt-compatible backends WITHOUT O_CREAT so _coreaudiod never creates
+ * a cross-UID sticky-directory blocker:
+ *   1. /private/tmp/finetune_hal_v3.shm
+ *   2. /Library/Preferences/Audio/finetune_hal_v3.shm
+ *   3. shm_open("AudioIO_FineTune_v3", O_RDWR, 0)
+ * Must be called with gStateMutex held (never on the real-time IO thread).
+ */
+static void ft_driver_ensure_shm_locked(void) {
+    FineTuneSHM* current = atomic_load_explicit(&gShm, memory_order_relaxed);
+    if (current != NULL) {
+        bool valid = (current->magic == FT_SHM_MAGIC && current->version == FT_SHM_VERSION);
+        if (valid && (gShmBackend == FT_SHM_BACKEND_TMP_FILE || gShmBackend == FT_SHM_BACKEND_PREFS_FILE)) {
+            const char* activePath = (gShmBackend == FT_SHM_BACKEND_TMP_FILE) ? FT_SHM_TMP_PATH : FT_SHM_PREFS_PATH;
+            struct stat pathSt;
+            if (stat(activePath, &pathSt) != 0 || pathSt.st_ino != gShmInode || (size_t)pathSt.st_size != sizeof(FineTuneSHM)) {
+                valid = false;
+            }
+        }
+        if (valid) {
+            ft_driver_sync_clients_to_shm_locked(current);
+            return;
+        }
+        ft_driver_retire_shm_locked();
+    }
+
+    FineTuneSHM* mapped = NULL;
+    int mappedFd = -1;
+    uint32_t mappedBackend = FT_SHM_BACKEND_NONE;
+    ino_t mappedInode = 0;
+
+    /* Tier 1: /private/tmp/finetune_hal_v3.shm */
+    int fd1 = open(FT_SHM_TMP_PATH, O_RDWR | O_NOFOLLOW);
+    if (fd1 >= 0) {
+        gTmpOpenErrno = 0;
+        mapped = ft_try_map_valid_host_fd(fd1, &mappedInode);
+        if (mapped != NULL) {
+            mappedFd = fd1;
+            mappedBackend = FT_SHM_BACKEND_TMP_FILE;
+        } else {
+            close(fd1);
+        }
+    } else {
+        gTmpOpenErrno = errno;
+    }
+
+    /* Tier 2: /Library/Preferences/Audio/finetune_hal_v3.shm */
+    if (mapped == NULL) {
+        int fd2 = open(FT_SHM_PREFS_PATH, O_RDWR | O_NOFOLLOW);
+        if (fd2 >= 0) {
+            gPrefsOpenErrno = 0;
+            mapped = ft_try_map_valid_host_fd(fd2, &mappedInode);
+            if (mapped != NULL) {
+                mappedFd = fd2;
+                mappedBackend = FT_SHM_BACKEND_PREFS_FILE;
+            } else {
+                close(fd2);
+            }
+        } else {
+            gPrefsOpenErrno = errno;
+        }
+    }
+
+    /* Tier 3: Seatbelt ^AudioIO POSIX shared memory */
+    if (mapped == NULL) {
+        int fd3 = shm_open(FT_SHM_POSIX_NAME, O_RDWR, 0);
+        if (fd3 >= 0) {
+            gPosixOpenErrno = 0;
+            mapped = ft_try_map_valid_host_fd(fd3, &mappedInode);
+            if (mapped != NULL) {
+                mappedFd = fd3;
+                mappedBackend = FT_SHM_BACKEND_POSIX_AUDIOIO;
+            } else {
+                close(fd3);
+            }
+        } else {
+            gPosixOpenErrno = errno;
+        }
+    }
+
+    if (mapped == NULL) {
         return;
     }
 
-    gShmFd = fd;
-    gShm   = (FineTuneSHM*)ptr;
+    gShmFd      = mappedFd;
+    gShmBackend = mappedBackend;
+    gShmInode   = mappedInode;
 
-    if (newly_sized || gShm->magic != FT_SHM_MAGIC || gShm->version != FT_SHM_VERSION) {
-        memset(gShm, 0, sizeof(FineTuneSHM));
-        gShm->version     = FT_SHM_VERSION;
-        gShm->struct_size = (uint32_t)sizeof(FineTuneSHM);
-        gShm->max_clients = FT_MAX_CLIENTS;
-        gShm->ring_frames = FT_RING_FRAMES;
-        gShm->channels    = FT_CHANNELS;
-        atomic_init(&gShm->host_pid, 0);
-        atomic_init(&gShm->host_heartbeat_ns, 0);
-        atomic_init(&gShm->driver_sample_rate, gSampleRate);
-        atomic_init(&gShm->master_volume_scalar, gMasterVolScalar);
-        atomic_init(&gShm->master_muted, gMasterMuted ? 1u : 0u);
-        atomic_init(&gShm->volume_change_seq, 1);
-        atomic_init(&gShm->dropped_overflow_frames, 0);
-        atomic_thread_fence(memory_order_release);
-        gShm->magic = FT_SHM_MAGIC;
-    } else {
-        atomic_store_explicit(&gShm->driver_sample_rate, gSampleRate, memory_order_relaxed);
-        atomic_store_explicit(&gShm->master_volume_scalar, gMasterVolScalar, memory_order_relaxed);
-        atomic_store_explicit(&gShm->master_muted, gMasterMuted ? 1u : 0u, memory_order_relaxed);
+    atomic_store_explicit(&mapped->active_backend, mappedBackend, memory_order_relaxed);
+    atomic_store_explicit(&mapped->driver_sample_rate, gSampleRate, memory_order_relaxed);
+    atomic_store_explicit(&mapped->master_volume_scalar, gMasterVolScalar, memory_order_relaxed);
+    atomic_store_explicit(&mapped->master_muted, gMasterMuted ? 1u : 0u, memory_order_relaxed);
+    atomic_store_explicit(&mapped->driver_heartbeat_ns, ft_driver_now_ns(), memory_order_relaxed);
+
+    ft_driver_sync_clients_to_shm_locked(mapped);
+    atomic_store_explicit(&gShm, mapped, memory_order_release);
+}
+
+static void ft_driver_monitor_tick_f(void* ctx) {
+    (void)ctx;
+    pthread_mutex_lock(&gStateMutex);
+    ft_driver_ensure_shm_locked();
+    pthread_mutex_unlock(&gStateMutex);
+}
+
+static void ft_driver_request_rate_change_f(void* ctx) {
+    (void)ctx;
+    if (gHost != NULL) {
+        gHost->RequestDeviceConfigurationChange(gHost, kObjectID_Device, kChangeAction_SetSampleRate, NULL);
     }
+}
 
-    /* Ensure overflow slot stays marked allocated */
-    atomic_store_explicit(&gShm->overflow_slot.state, 1u, memory_order_release);
+static void ft_driver_start_background_monitor_once(void) {
+    if (gMonitorTimer != NULL) return;
+    gMonitorQueue = dispatch_queue_create("com.finetune.hal.shm-monitor", DISPATCH_QUEUE_SERIAL);
+    if (gMonitorQueue == NULL) return;
+
+    gMonitorTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, gMonitorQueue);
+    if (gMonitorTimer == NULL) return;
+
+    dispatch_source_set_timer(
+        gMonitorTimer,
+        dispatch_time(DISPATCH_TIME_NOW, (int64_t)(500 * NSEC_PER_MSEC)),
+        1 * NSEC_PER_SEC,
+        250 * NSEC_PER_MSEC
+    );
+    dispatch_source_set_event_handler_f(gMonitorTimer, ft_driver_monitor_tick_f);
+    dispatch_resume(gMonitorTimer);
 }
 
 /*==================================================================================================
@@ -316,6 +536,7 @@ static OSStatus FineTuneHAL_Initialize(AudioServerPlugInDriverRef inDriver, Audi
     ft_recalc_ticks_per_frame();
     memset(gLocalClients, 0, sizeof(gLocalClients));
     ft_driver_ensure_shm_locked();
+    ft_driver_start_background_monitor_once();
     pthread_mutex_unlock(&gStateMutex);
     return 0;
 }
@@ -368,26 +589,36 @@ static OSStatus FineTuneHAL_AddDeviceClient(AudioServerPlugInDriverRef inDriver,
     }
 
     if (targetIdx >= 0) {
-        gLocalClients[targetIdx].in_use    = true;
-        gLocalClients[targetIdx].client_id = inClientInfo->mClientID;
-        gLocalClients[targetIdx].pid       = inClientInfo->mProcessID;
+        uint32_t nextGen = gLocalClients[targetIdx].generation + 1u;
+        if (nextGen == 0u) nextGen = 1u;
 
-        if (gShm != NULL) {
-            FTClientSlot* slot = &gShm->slots[targetIdx];
+        gLocalClients[targetIdx].in_use     = true;
+        gLocalClients[targetIdx].io_running = false;
+        gLocalClients[targetIdx].client_id  = inClientInfo->mClientID;
+        gLocalClients[targetIdx].pid        = inClientInfo->mProcessID;
+        gLocalClients[targetIdx].generation = nextGen;
+        memset(gLocalClients[targetIdx].bundle_id, 0, FT_BUNDLE_ID_MAX);
+        if (inClientInfo->mBundleID != NULL) {
+            CFStringGetCString(inClientInfo->mBundleID,
+                               gLocalClients[targetIdx].bundle_id,
+                               FT_BUNDLE_ID_MAX,
+                               kCFStringEncodingUTF8);
+        }
+
+        FineTuneSHM* shm = atomic_load_explicit(&gShm, memory_order_relaxed);
+        if (shm != NULL) {
+            FTClientSlot* slot = &shm->slots[targetIdx];
             atomic_store_explicit(&slot->state, 0u, memory_order_release);
 
-            memset(slot->bundle_id, 0, FT_BUNDLE_ID_MAX);
-            if (inClientInfo->mBundleID != NULL) {
-                CFStringGetCString(inClientInfo->mBundleID,
-                                   slot->bundle_id,
-                                   FT_BUNDLE_ID_MAX,
-                                   kCFStringEncodingUTF8);
-            }
+            memcpy(slot->bundle_id, gLocalClients[targetIdx].bundle_id, FT_BUNDLE_ID_MAX);
             memset(slot->pcm, 0, sizeof(slot->pcm));
             slot->expected_sample_time = 0;
 
-            uint32_t nextGen = atomic_load_explicit(&slot->generation, memory_order_relaxed) + 1u;
-            if (nextGen == 0u) nextGen = 1u;
+            uint32_t shmGen = atomic_load_explicit(&slot->generation, memory_order_relaxed) + 1u;
+            if (shmGen > nextGen) {
+                nextGen = shmGen;
+                gLocalClients[targetIdx].generation = nextGen;
+            }
 
             atomic_store_explicit(&slot->client_id, inClientInfo->mClientID, memory_order_relaxed);
             atomic_store_explicit(&slot->pid, (int32_t)inClientInfo->mProcessID, memory_order_relaxed);
@@ -396,6 +627,7 @@ static OSStatus FineTuneHAL_AddDeviceClient(AudioServerPlugInDriverRef inDriver,
             atomic_store_explicit(&slot->driver_peak, 0.0f, memory_order_relaxed);
             atomic_store_explicit(&slot->generation, nextGen, memory_order_release);
             atomic_store_explicit(&slot->state, 1u, memory_order_release);
+            atomic_store_explicit(&shm->active_clients, ft_count_active_local_clients_locked(), memory_order_relaxed);
         }
     }
 
@@ -412,16 +644,20 @@ static OSStatus FineTuneHAL_RemoveDeviceClient(AudioServerPlugInDriverRef inDriv
     if (inClientInfo == NULL) return 0;
 
     pthread_mutex_lock(&gStateMutex);
+    FineTuneSHM* shm = atomic_load_explicit(&gShm, memory_order_relaxed);
     for (UInt32 i = 0; i < FT_MAX_CLIENTS; ++i) {
         if (gLocalClients[i].in_use && gLocalClients[i].client_id == inClientInfo->mClientID) {
-            gLocalClients[i].in_use    = false;
-            gLocalClients[i].client_id = 0;
-            gLocalClients[i].pid       = 0;
+            gLocalClients[i].in_use     = false;
+            gLocalClients[i].io_running = false;
+            gLocalClients[i].client_id  = 0;
+            gLocalClients[i].pid        = 0;
+            memset(gLocalClients[i].bundle_id, 0, FT_BUNDLE_ID_MAX);
 
-            if (gShm != NULL) {
-                FTClientSlot* slot = &gShm->slots[i];
+            if (shm != NULL) {
+                FTClientSlot* slot = &shm->slots[i];
                 atomic_store_explicit(&slot->state, 0u, memory_order_release);
                 atomic_store_explicit(&slot->driver_peak, 0.0f, memory_order_relaxed);
+                atomic_store_explicit(&shm->active_clients, ft_count_active_local_clients_locked(), memory_order_relaxed);
             }
             break;
         }
@@ -453,8 +689,9 @@ static OSStatus FineTuneHAL_PerformDeviceConfigurationChange(AudioServerPlugInDr
             gTimestampCount = 0;
             gPreviousTicks  = 0.0;
             ++gClockSeed;
-            if (gShm != NULL) {
-                atomic_store_explicit(&gShm->driver_sample_rate, gSampleRate, memory_order_release);
+            FineTuneSHM* shm = atomic_load_explicit(&gShm, memory_order_relaxed);
+            if (shm != NULL) {
+                atomic_store_explicit(&shm->driver_sample_rate, gSampleRate, memory_order_release);
             }
         }
         pthread_mutex_unlock(&gIOMutex);
@@ -475,7 +712,7 @@ static OSStatus FineTuneHAL_AbortDeviceConfigurationChange(AudioServerPlugInDriv
 }
 
 /*==================================================================================================
- * Property Queries (Strict Output-Only Device Tree)
+ * Property Queries (Strict Output-Only Device Tree + 'ftdg' XPC Diagnostics)
  *==================================================================================================*/
 
 static Boolean FineTuneHAL_HasProperty(AudioServerPlugInDriverRef inDriver,
@@ -510,6 +747,8 @@ static Boolean FineTuneHAL_HasProperty(AudioServerPlugInDriverRef inDriver,
                 case kAudioObjectPropertyName:
                 case kAudioObjectPropertyManufacturer:
                 case kAudioObjectPropertyOwnedObjects:
+                case kAudioObjectPropertyCustomPropertyInfoList:
+                case FT_DIAG_PROP_SELECTOR:
                 case kAudioDevicePropertyDeviceUID:
                 case kAudioDevicePropertyModelUID:
                 case kAudioDevicePropertyTransportType:
@@ -679,10 +918,13 @@ static OSStatus FineTuneHAL_GetPropertyDataSize(AudioServerPlugInDriverRef inDri
                 case kAudioObjectPropertyOwner:
                 case kAudioDevicePropertyRelatedDevices:
                     *outDataSize = sizeof(AudioObjectID); return 0;
+                case kAudioObjectPropertyCustomPropertyInfoList:
+                    *outDataSize = sizeof(AudioServerPlugInCustomPropertyInfo); return 0;
                 case kAudioObjectPropertyName:
                 case kAudioObjectPropertyManufacturer:
                 case kAudioDevicePropertyDeviceUID:
                 case kAudioDevicePropertyModelUID:
+                case FT_DIAG_PROP_SELECTOR:
                     *outDataSize = sizeof(CFStringRef); return 0;
                 case kAudioDevicePropertyTransportType:
                 case kAudioDevicePropertyClockDomain:
@@ -818,8 +1060,7 @@ static OSStatus FineTuneHAL_GetPropertyData(AudioServerPlugInDriverRef inDriver,
      * CRITICAL FOR macOS HALS_UCRemotePlugIn (out-of-process XPC HAL host):
      * When GetPropertyDataSize returns 0 (e.g. kAudioPlugInPropertyBoxList, 0 input streams,
      * 0 input controls, or 0 owned sub-objects), HALS_UCRemotePlugIn invokes GetPropertyData
-     * with inDataSize == 0 and outData == NULL. Rejecting outData == NULL when inDataSize == 0
-     * causes Error 1852797029 ('nope') and aborts HALS_PlugIn::Activate() before device discovery!
+     * with inDataSize == 0 and outData == NULL.
      */
     if (inAddress == NULL || outDataSize == NULL || (inDataSize > 0 && outData == NULL)) {
         return kAudioHardwareIllegalOperationError;
@@ -898,6 +1139,48 @@ static OSStatus FineTuneHAL_GetPropertyData(AudioServerPlugInDriverRef inDriver,
                     if (inDataSize < sizeof(AudioObjectID)) return kAudioHardwareBadPropertySizeError;
                     *((AudioObjectID*)outData) = kObjectID_PlugIn;
                     *outDataSize = sizeof(AudioObjectID); return 0;
+                case kAudioObjectPropertyCustomPropertyInfoList:
+                    if (inDataSize >= sizeof(AudioServerPlugInCustomPropertyInfo)) {
+                        AudioServerPlugInCustomPropertyInfo* info = (AudioServerPlugInCustomPropertyInfo*)outData;
+                        info[0].mSelector          = FT_DIAG_PROP_SELECTOR;
+                        info[0].mPropertyDataType  = kAudioServerPlugInCustomPropertyDataTypeCFString;
+                        info[0].mQualifierDataType = kAudioServerPlugInCustomPropertyDataTypeNone;
+                        *outDataSize = sizeof(AudioServerPlugInCustomPropertyInfo);
+                    } else {
+                        *outDataSize = 0;
+                    }
+                    return 0;
+                case FT_DIAG_PROP_SELECTOR: {
+                    if (inDataSize < sizeof(CFStringRef)) return kAudioHardwareBadPropertySizeError;
+                    pthread_mutex_lock(&gStateMutex);
+                    ft_driver_ensure_shm_locked();
+                    FineTuneSHM* shm = atomic_load_explicit(&gShm, memory_order_relaxed);
+                    uint32_t backend = gShmBackend;
+                    uint32_t mapped  = (shm != NULL) ? 1u : 0u;
+                    int tmpErr       = gTmpOpenErrno;
+                    int prefsErr     = gPrefsOpenErrno;
+                    int posixErr     = gPosixOpenErrno;
+                    uint32_t clients = ft_count_active_local_clients_locked();
+                    unsigned long long ioRun = (unsigned long long)gIORunningCount;
+                    unsigned long long pout  = (shm != NULL)
+                        ? (unsigned long long)atomic_load_explicit(&shm->process_output_calls, memory_order_relaxed)
+                        : 0ULL;
+                    unsigned long long wmix  = (shm != NULL)
+                        ? (unsigned long long)atomic_load_explicit(&shm->write_mix_calls, memory_order_relaxed)
+                        : 0ULL;
+                    double sr = gSampleRate;
+                    pthread_mutex_unlock(&gStateMutex);
+
+                    CFStringRef diagStr = CFStringCreateWithFormat(
+                        NULL,
+                        NULL,
+                        CFSTR("backend=%u;mapped=%u;tmp_err=%d;prefs_err=%d;posix_err=%d;clients=%u;io=%llu;pout=%llu;wmix=%llu;sr=%.0f"),
+                        backend, mapped, tmpErr, prefsErr, posixErr, clients, ioRun, pout, wmix, sr
+                    );
+                    *((CFStringRef*)outData) = (diagStr != NULL) ? diagStr : ft_retained_cfstr(CFSTR("mapped=0"));
+                    *outDataSize = sizeof(CFStringRef);
+                    return 0;
+                }
                 case kAudioObjectPropertyName:
                     if (inDataSize < sizeof(CFStringRef)) return kAudioHardwareBadPropertySizeError;
                     *((CFStringRef*)outData) = ft_retained_cfstr(CFSTR(FT_DEVICE_NAME));
@@ -1219,9 +1502,11 @@ static OSStatus FineTuneHAL_SetPropertyData(AudioServerPlugInDriverRef inDriver,
         pthread_mutex_unlock(&gStateMutex);
 
         if (fabs(req - old) > 0.5 && gHost != NULL) {
-            dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-                gHost->RequestDeviceConfigurationChange(gHost, kObjectID_Device, kChangeAction_SetSampleRate, NULL);
-            });
+            dispatch_async_f(
+                dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0),
+                NULL,
+                ft_driver_request_rate_change_f
+            );
         }
         return 0;
     }
@@ -1254,9 +1539,11 @@ static OSStatus FineTuneHAL_SetPropertyData(AudioServerPlugInDriverRef inDriver,
             gPendingRate = asbd->mSampleRate;
             pthread_mutex_unlock(&gStateMutex);
             if (fabs(asbd->mSampleRate - old) > 0.5 && gHost != NULL) {
-                dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-                    gHost->RequestDeviceConfigurationChange(gHost, kObjectID_Device, kChangeAction_SetSampleRate, NULL);
-                });
+                dispatch_async_f(
+                    dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0),
+                    NULL,
+                    ft_driver_request_rate_change_f
+                );
             }
         } else {
             return kAudioHardwareUnknownPropertyError;
@@ -1276,11 +1563,12 @@ static OSStatus FineTuneHAL_SetPropertyData(AudioServerPlugInDriverRef inDriver,
 
         pthread_mutex_lock(&gStateMutex);
         ft_driver_ensure_shm_locked();
+        FineTuneSHM* shm = atomic_load_explicit(&gShm, memory_order_relaxed);
         if (fabsf(gMasterVolScalar - newScalar) > 1e-5f) {
             gMasterVolScalar = newScalar;
-            if (gShm != NULL) {
-                atomic_store_explicit(&gShm->master_volume_scalar, newScalar, memory_order_relaxed);
-                atomic_fetch_add_explicit(&gShm->volume_change_seq, 1ULL, memory_order_release);
+            if (shm != NULL) {
+                atomic_store_explicit(&shm->master_volume_scalar, newScalar, memory_order_relaxed);
+                atomic_fetch_add_explicit(&shm->volume_change_seq, 1ULL, memory_order_release);
             }
             changed[0] = (AudioObjectPropertyAddress){
                 kAudioLevelControlPropertyScalarValue, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain
@@ -1300,11 +1588,12 @@ static OSStatus FineTuneHAL_SetPropertyData(AudioServerPlugInDriverRef inDriver,
 
         pthread_mutex_lock(&gStateMutex);
         ft_driver_ensure_shm_locked();
+        FineTuneSHM* shm = atomic_load_explicit(&gShm, memory_order_relaxed);
         if (gMasterMuted != newMute) {
             gMasterMuted = newMute;
-            if (gShm != NULL) {
-                atomic_store_explicit(&gShm->master_muted, newMute ? 1u : 0u, memory_order_relaxed);
-                atomic_fetch_add_explicit(&gShm->volume_change_seq, 1ULL, memory_order_release);
+            if (shm != NULL) {
+                atomic_store_explicit(&shm->master_muted, newMute ? 1u : 0u, memory_order_relaxed);
+                atomic_fetch_add_explicit(&shm->volume_change_seq, 1ULL, memory_order_release);
             }
             changed[0] = (AudioObjectPropertyAddress){
                 kAudioBooleanControlPropertyValue, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain
@@ -1329,20 +1618,32 @@ static OSStatus FineTuneHAL_SetPropertyData(AudioServerPlugInDriverRef inDriver,
 static OSStatus FineTuneHAL_StartIO(AudioServerPlugInDriverRef inDriver,
                                     AudioObjectID inDeviceObjectID,
                                     UInt32 inClientID) {
-    (void)inClientID;
     if (inDriver != gDriverRef || inDeviceObjectID != kObjectID_Device) {
         return kAudioHardwareBadObjectError;
     }
 
     pthread_mutex_lock(&gStateMutex);
+    for (UInt32 i = 0; i < FT_MAX_CLIENTS; ++i) {
+        if (gLocalClients[i].in_use && gLocalClients[i].client_id == inClientID) {
+            gLocalClients[i].io_running = true;
+            break;
+        }
+    }
+
     ft_driver_ensure_shm_locked();
+    FineTuneSHM* shm = atomic_load_explicit(&gShm, memory_order_relaxed);
+    if (shm != NULL) {
+        atomic_fetch_add_explicit(&shm->start_io_calls, 1ULL, memory_order_relaxed);
+    }
 
     pthread_mutex_lock(&gIOMutex);
     if (gIORunningCount == 0) {
         ft_recalc_ticks_per_frame();
-        gAnchorHostTime = mach_absolute_time();
-        gTimestampCount = 0;
-        gPreviousTicks  = 0.0;
+        gAnchorHostTime      = mach_absolute_time();
+        gTimestampCount      = 0;
+        gPreviousTicks       = 0.0;
+        gCycleSlottedCount   = 0;
+        gCycleUnslottedCount = 0;
     }
     ++gIORunningCount;
     pthread_mutex_unlock(&gIOMutex);
@@ -1358,13 +1659,15 @@ static OSStatus FineTuneHAL_StopIO(AudioServerPlugInDriverRef inDriver,
     }
 
     pthread_mutex_lock(&gStateMutex);
-    if (gShm != NULL) {
-        for (UInt32 i = 0; i < FT_MAX_CLIENTS; ++i) {
-            if (gLocalClients[i].in_use && gLocalClients[i].client_id == inClientID) {
-                atomic_store_explicit(&gShm->slots[i].driver_peak, 0.0f, memory_order_relaxed);
-                atomic_store_explicit(&gShm->slots[i].state, 1u, memory_order_release);
-                break;
+    FineTuneSHM* shm = atomic_load_explicit(&gShm, memory_order_relaxed);
+    for (UInt32 i = 0; i < FT_MAX_CLIENTS; ++i) {
+        if (gLocalClients[i].in_use && gLocalClients[i].client_id == inClientID) {
+            gLocalClients[i].io_running = false;
+            if (shm != NULL) {
+                atomic_store_explicit(&shm->slots[i].driver_peak, 0.0f, memory_order_relaxed);
+                atomic_store_explicit(&shm->slots[i].state, 1u, memory_order_release);
             }
+            break;
         }
     }
 
@@ -1393,7 +1696,6 @@ static OSStatus FineTuneHAL_GetZeroTimeStamp(AudioServerPlugInDriverRef inDriver
     UInt64  nextHostTime    = gAnchorHostTime + (UInt64)nextTickOffset;
 
     if (nextHostTime <= nowHostTime) {
-        /* Catch up smoothly even across brief scheduler jitter */
         while (gAnchorHostTime + (UInt64)(gPreviousTicks + ticksPerPeriod) <= nowHostTime) {
             ++gTimestampCount;
             gPreviousTicks += ticksPerPeriod;
@@ -1457,8 +1759,8 @@ static inline void ft_rt_write_slot(FTClientSlot* slot,
                                     uint64_t nowNs) {
     uint64_t w_seq = atomic_load_explicit(&slot->write_seq, memory_order_relaxed);
 
-    /* Detect stream start or resume after pause -> pre-zero pre-roll window */
-    if (w_seq == 0 || cycleSampleTime != slot->expected_sample_time) {
+    /* Detect genuine stream start or pause/resume discontinuity -> pre-zero pre-roll window */
+    if (w_seq == 0 || (cycleSampleTime != 0 && slot->expected_sample_time != 0 && cycleSampleTime != slot->expected_sample_time)) {
         uint64_t preStart = (w_seq >= FT_PRE_ROLL_FRAMES) ? (w_seq - FT_PRE_ROLL_FRAMES) : 0ULL;
         for (uint64_t f = preStart; f < w_seq; ++f) {
             uint32_t idx = ((uint32_t)f) & FT_RING_MASK;
@@ -1466,9 +1768,9 @@ static inline void ft_rt_write_slot(FTClientSlot* slot,
             slot->pcm[idx * 2u + 1u] = 0.0f;
         }
     }
-    slot->expected_sample_time = cycleSampleTime + frames;
+    slot->expected_sample_time = (cycleSampleTime != 0) ? (cycleSampleTime + frames) : 0ULL;
 
-    /* Compute raw peak for FineTune audible-app detection & copy frames */
+    /* Copy stereo frames & compute raw pre-DSP peak */
     float peak = 0.0f;
     uint32_t startIdx = ((uint32_t)w_seq) & FT_RING_MASK;
     uint32_t firstFrames = FT_RING_FRAMES - startIdx;
@@ -1512,7 +1814,7 @@ static OSStatus FineTuneHAL_DoIOOperation(AudioServerPlugInDriverRef inDriver,
         return kAudioHardwareBadObjectError;
     }
 
-    FineTuneSHM* shm = gShm;
+    FineTuneSHM* shm = atomic_load_explicit(&gShm, memory_order_acquire);
     if (shm == NULL || shm->magic != FT_SHM_MAGIC) {
         return 0;
     }
@@ -1524,50 +1826,90 @@ static OSStatus FineTuneHAL_DoIOOperation(AudioServerPlugInDriverRef inDriver,
         ? (uint64_t)inIOCycleInfo->mOutputTime.mSampleTime
         : 0ULL;
 
-    /* Check if FineTune Host heartbeat is alive (within last 1.5 seconds) */
+    atomic_store_explicit(&shm->driver_heartbeat_ns, nowNs, memory_order_relaxed);
+
+    /* Check if FineTune Host heartbeat is alive (within last 3.0 seconds) */
     uint64_t hb = atomic_load_explicit(&shm->host_heartbeat_ns, memory_order_acquire);
-    bool hostAlive = (hb > 0 && nowNs >= hb) ? ((nowNs - hb) < 1500000000ULL) : (hb > 0);
+    bool hostAlive = (hb > 0 && nowNs >= hb) ? ((nowNs - hb) < 3000000000ULL) : (hb > 0);
     if (!hostAlive) {
+        gCycleSlottedCount   = 0;
+        gCycleUnslottedCount = 0;
         return 0;
     }
 
     int32_t hostPid = atomic_load_explicit(&shm->host_pid, memory_order_relaxed);
 
     if (inOperationID == kAudioServerPlugInIOOperationProcessOutput) {
-        /* Locate client's dedicated slot */
+        atomic_fetch_add_explicit(&shm->process_output_calls, 1ULL, memory_order_relaxed);
+
         for (UInt32 i = 0; i < FT_MAX_CLIENTS; ++i) {
             if (gLocalClients[i].in_use && gLocalClients[i].client_id == inClientID) {
+                ++gCycleSlottedCount;
+
                 /* Loopback safety guard: never capture the FineTune host process itself */
                 if (hostPid > 0 && (int32_t)gLocalClients[i].pid == hostPid) {
                     memset(buf, 0, byteSize);
                     return 0;
                 }
 
+                /* Self-heal slot identity if SHM was initialized mid-stream */
+                if (atomic_load_explicit(&shm->slots[i].pid, memory_order_relaxed) != (int32_t)gLocalClients[i].pid) {
+                    atomic_store_explicit(&shm->slots[i].client_id, gLocalClients[i].client_id, memory_order_relaxed);
+                    atomic_store_explicit(&shm->slots[i].pid, (int32_t)gLocalClients[i].pid, memory_order_relaxed);
+                }
+
                 ft_rt_write_slot(&shm->slots[i], buf, inIOBufferFrameSize, outSampleTime, nowNs);
 
                 /*
                  * Zero out ioMainBuffer so coreaudiod's internal mixer ONLY sums
-                 * unslotted (>32) overflow clients into WriteMix!
+                 * unslotted (>32) overflow clients into WriteMix.
                  */
                 memset(buf, 0, byteSize);
                 return 0;
             }
         }
-        /* If >32 simultaneous clients exist, leave buf intact for WriteMix fallback */
+
+        /* Client not in 0..31 table (>32 simultaneous clients): leave buf intact for WriteMix */
+        ++gCycleUnslottedCount;
         return 0;
     }
 
     if (inOperationID == kAudioServerPlugInIOOperationWriteMix) {
-        /* Check if any unslotted overflow client contributed non-zero audio */
-        float maxAbs = 0.0f;
-        const UInt32 totalSamples = inIOBufferFrameSize * FT_CHANNELS;
-        for (UInt32 s = 0; s < totalSamples; ++s) {
-            float a = fabsf(buf[s]);
-            if (a > maxAbs) maxAbs = a;
-        }
-        if (maxAbs > 1e-7f) {
+        atomic_fetch_add_explicit(&shm->write_mix_calls, 1ULL, memory_order_relaxed);
+
+        if (gCycleSlottedCount == 0) {
+            /*
+             * WriteMix executed without any slotted ProcessOutput in this IO cycle
+             * (e.g. an out-of-process remote plug-in path that sends mixed buffers directly).
+             * If exactly 1 non-host client is actively running IO, attribute frames directly
+             * to its per-PID slot so per-app EQ/Boost/Routing works seamlessly; otherwise
+             * write continuous gapless frames into overflow_slot (#32).
+             */
+            int soleIdx = -1;
+            int activeNonHost = 0;
+            for (UInt32 i = 0; i < FT_MAX_CLIENTS; ++i) {
+                if (gLocalClients[i].in_use && gLocalClients[i].io_running) {
+                    if (hostPid > 0 && (int32_t)gLocalClients[i].pid == hostPid) continue;
+                    soleIdx = (int)i;
+                    ++activeNonHost;
+                }
+            }
+            if (activeNonHost == 1 && soleIdx >= 0) {
+                if (atomic_load_explicit(&shm->slots[soleIdx].pid, memory_order_relaxed) != (int32_t)gLocalClients[soleIdx].pid) {
+                    atomic_store_explicit(&shm->slots[soleIdx].client_id, gLocalClients[soleIdx].client_id, memory_order_relaxed);
+                    atomic_store_explicit(&shm->slots[soleIdx].pid, (int32_t)gLocalClients[soleIdx].pid, memory_order_relaxed);
+                }
+                ft_rt_write_slot(&shm->slots[soleIdx], buf, inIOBufferFrameSize, outSampleTime, nowNs);
+            } else {
+                ft_rt_write_slot(&shm->overflow_slot, buf, inIOBufferFrameSize, outSampleTime, nowNs);
+            }
+        } else if (gCycleUnslottedCount > 0) {
+            /* Continuous gapless write for >32nd overflow clients */
             ft_rt_write_slot(&shm->overflow_slot, buf, inIOBufferFrameSize, outSampleTime, nowNs);
         }
+
+        gCycleSlottedCount   = 0;
+        gCycleUnslottedCount = 0;
         return 0;
     }
 

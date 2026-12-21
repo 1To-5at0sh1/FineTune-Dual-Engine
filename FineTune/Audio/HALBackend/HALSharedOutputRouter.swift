@@ -357,9 +357,10 @@ final class HALPhysicalDeviceRenderer: @unchecked Sendable {
     nonisolated(unsafe) var unclaimedSoftwareGain: Float = 1.0
     nonisolated(unsafe) var targetLatencyFrames: UInt32 = 1536 // ~32 ms @ 48 kHz
 
-    private let shmHandle: OpaquePointer
+    private nonisolated(unsafe) var shmHandle: OpaquePointer
     private let hostPID: Int32
     private let claimedPIDSnapshot: HALClaimedPIDSnapshot
+    private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "FineTune", category: "HALPhysicalDeviceRenderer")
 
     private let chainsTablePtr: UnsafeMutablePointer<UnsafeMutableRawPointer?>
     private let unclaimedReadersPtr: UnsafeMutablePointer<FTStreamReaderState>
@@ -415,6 +416,12 @@ final class HALPhysicalDeviceRenderer: @unchecked Sendable {
         stop()
         disposeAUHAL()
         deallocateBuffers()
+    }
+
+    func updateSHMHandle(_ newHandle: OpaquePointer) {
+        OSMemoryBarrier()
+        shmHandle = newHandle
+        OSMemoryBarrier()
     }
 
     private func deallocateBuffers() {
@@ -494,10 +501,15 @@ final class HALPhysicalDeviceRenderer: @unchecked Sendable {
             componentFlags: 0,
             componentFlagsMask: 0
         )
-        guard let comp = AudioComponentFindNext(nil, &desc) else { return false }
+        guard let comp = AudioComponentFindNext(nil, &desc) else {
+            logger.error("AUHAL component not found for \(self.deviceName)")
+            return false
+        }
 
         var instance: AudioComponentInstance?
-        guard AudioComponentInstanceNew(comp, &instance) == noErr, let unit = instance else {
+        let instErr = AudioComponentInstanceNew(comp, &instance)
+        guard instErr == noErr, let unit = instance else {
+            logger.error("AudioComponentInstanceNew failed for \(self.deviceName): \(instErr)")
             return false
         }
         audioUnit = unit
@@ -505,14 +517,18 @@ final class HALPhysicalDeviceRenderer: @unchecked Sendable {
         // 1. STRICT OUTPUT-ONLY: Enable Output (bus 0), Disable Input (bus 1) -> ZERO Orange Dot
         var enableOutput: UInt32 = 1
         var disableInput: UInt32 = 0
-        guard AudioUnitSetProperty(
+        let outIOErr = AudioUnitSetProperty(
             unit,
             kAudioOutputUnitProperty_EnableIO,
             kAudioUnitScope_Output,
             0,
             &enableOutput,
             UInt32(MemoryLayout<UInt32>.size)
-        ) == noErr else { return false }
+        )
+        guard outIOErr == noErr else {
+            logger.error("EnableIO(Output) failed for \(self.deviceName): \(outIOErr)")
+            return false
+        }
 
         _ = AudioUnitSetProperty(
             unit,
@@ -525,14 +541,18 @@ final class HALPhysicalDeviceRenderer: @unchecked Sendable {
 
         // 2. Bind directly to the physical hardware AudioDeviceID (bypasses virtual default!)
         var targetID = deviceID
-        guard AudioUnitSetProperty(
+        let devErr = AudioUnitSetProperty(
             unit,
             kAudioOutputUnitProperty_CurrentDevice,
             kAudioUnitScope_Global,
             0,
             &targetID,
             UInt32(MemoryLayout<AudioDeviceID>.size)
-        ) == noErr else { return false }
+        )
+        guard devErr == noErr else {
+            logger.error("CurrentDevice(\(self.deviceID)) failed for \(self.deviceName): \(devErr)")
+            return false
+        }
 
         // 3. Read actual hardware rate if different from cached value
         if let actualRate = try? deviceID.readNominalSampleRate(), actualRate >= 8000.0 {
@@ -551,39 +571,57 @@ final class HALPhysicalDeviceRenderer: @unchecked Sendable {
             mBitsPerChannel: 32,
             mReserved: 0
         )
-        guard AudioUnitSetProperty(
+        let fmtErr = AudioUnitSetProperty(
             unit,
             kAudioUnitProperty_StreamFormat,
             kAudioUnitScope_Input,
             0,
             &asbd,
             UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
-        ) == noErr else { return false }
+        )
+        guard fmtErr == noErr else {
+            logger.error("StreamFormat(\(self.sampleRate) Hz) failed for \(self.deviceName): \(fmtErr)")
+            return false
+        }
 
         // 5. Attach real-time render callback
         var cb = AURenderCallbackStruct(
             inputProc: Self.renderCallback,
             inputProcRefCon: Unmanaged.passUnretained(self).toOpaque()
         )
-        guard AudioUnitSetProperty(
+        let cbErr = AudioUnitSetProperty(
             unit,
             kAudioUnitProperty_SetRenderCallback,
             kAudioUnitScope_Input,
             0,
             &cb,
             UInt32(MemoryLayout<AURenderCallbackStruct>.size)
-        ) == noErr else { return false }
+        )
+        guard cbErr == noErr else {
+            logger.error("SetRenderCallback failed for \(self.deviceName): \(cbErr)")
+            return false
+        }
 
-        return AudioUnitInitialize(unit) == noErr
+        let initErr = AudioUnitInitialize(unit)
+        if initErr != noErr {
+            logger.error("AudioUnitInitialize failed for \(self.deviceName): \(initErr)")
+            return false
+        }
+        return true
     }
 
     @discardableResult
     func start() -> Bool {
         guard let unit = audioUnit else { return false }
         if isRunning { return true }
-        let ok = (AudioOutputUnitStart(unit) == noErr)
-        isRunning = ok
-        return ok
+        let startErr = AudioOutputUnitStart(unit)
+        if startErr != noErr {
+            logger.error("AudioOutputUnitStart failed for \(self.deviceName) (\(self.deviceID)): \(startErr)")
+            isRunning = false
+            return false
+        }
+        isRunning = true
+        return true
     }
 
     func stop() {
@@ -638,7 +676,7 @@ final class HALPhysicalDeviceRenderer: @unchecked Sendable {
         }
 
         // 2. If designated as system/default output, mix unclaimed daemon audio (e.g. systemsoundserverd)
-        //    plus overflow_slot (#32) so macOS alert sounds and >32nd processes never go silent.
+        //    plus overflow_slot (#32) so macOS alert sounds, helper processes, and >32nd processes never go silent.
         if renderer.rendersUnclaimedSystemAudio {
             let (claimedPtr, claimedCount) = renderer.claimedPIDSnapshot.currentBuffer()
             let globallyClaimedMask = UInt64(ft_shm_match_pid_slots(shm, claimedPtr, claimedCount))
@@ -706,7 +744,7 @@ final class HALPhysicalDeviceRenderer: @unchecked Sendable {
     }
 }
 
-// MARK: - Shared HAL Output Router (Coordinates SHM, Heartbeat, Renderers & Native F10-F12)
+// MARK: - Shared HAL Output Router (Coordinates SHM Handshake, Heartbeat, Renderers & Native F10-F12)
 
 @MainActor
 final class HALSharedOutputRouter {
@@ -716,6 +754,8 @@ final class HALSharedOutputRouter {
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "FineTune", category: "HALSharedOutputRouter")
 
     private var shmHandle: OpaquePointer?
+    private var driverHandshakeVerified: Bool = false
+    private var handshakeTickCounter: UInt32 = 0
     private let claimedPIDSnapshot = HALClaimedPIDSnapshot()
     private var heartbeatTimer: Timer?
     private var renderers: [String: HALPhysicalDeviceRenderer] = [:]
@@ -746,18 +786,19 @@ final class HALSharedOutputRouter {
 
     var sharedMemoryHandle: OpaquePointer? { shmHandle }
 
-    // MARK: - Lifecycle
+    // MARK: - Lifecycle & 3-Tier Seatbelt SHM Handshake
 
     @discardableResult
     func start() -> Bool {
         if isRunning, shmHandle != nil {
+            verifyDriverSHMHandshakeIfNeeded()
             reconcileRenderers()
             return true
         }
 
         let hostPID = Int32(getpid())
-        guard let handle = ft_shm_open_host(hostPID) else {
-            logger.error("Failed to open POSIX shared memory segment /finetune_hal_v1")
+        guard let handle = negotiateAndOpenHostSHM(hostPID: hostPID) else {
+            logger.error("Failed to open any Seatbelt-compatible shared memory backend (tmp/prefs/AudioIO)")
             return false
         }
         shmHandle = handle
@@ -779,7 +820,8 @@ final class HALSharedOutputRouter {
             RunLoop.main.add(heartbeatTimer, forMode: .common)
         }
 
-        logger.info("HALSharedOutputRouter started (Zero-Dot shared-memory engine active)")
+        let backendID = ft_shm_get_backend_id(handle)
+        logger.info("HALSharedOutputRouter started (backend=\(backendID), driverMapped=\(self.driverHandshakeVerified))")
         return true
     }
 
@@ -792,21 +834,137 @@ final class HALSharedOutputRouter {
             renderer.stop()
         }
         renderers.removeAll()
+        claimedPIDSnapshot.updateClaimedPIDs([])
 
         if let handle = shmHandle {
             ft_shm_close_host(handle, false)
             shmHandle = nil
         }
+        driverHandshakeVerified = false
         isRunning = false
         logger.info("HALSharedOutputRouter stopped")
+    }
+
+    /// Probes Tier 1 (`/private/tmp/finetune_hal_v3.shm`), Tier 2 (`/Library/Preferences/Audio/finetune_hal_v3.shm`),
+    /// and Tier 3 (`AudioIO_FineTune_v3`) in order, confirming over CoreAudio's `'ftdg'` custom property
+    /// that `FineTuneHAL.driver` inside `Core-Audio-Driver-Service.helper` mapped the exact same segment.
+    private func negotiateAndOpenHostSHM(hostPID: Int32) -> OpaquePointer? {
+        let tiers: [UInt32] = [
+            UInt32(FT_BRIDGE_BACKEND_TMP_FILE),
+            UInt32(FT_BRIDGE_BACKEND_PREFS_FILE),
+            UInt32(FT_BRIDGE_BACKEND_POSIX_AUDIOIO)
+        ]
+
+        let vID = driverManager.virtualDeviceID
+        var firstOpenedHandle: OpaquePointer?
+
+        for tier in tiers {
+            guard let candidate = ft_shm_open_host_backend(hostPID, tier) else {
+                continue
+            }
+            ft_shm_touch_heartbeat(candidate, hostPID)
+
+            if !vID.isValid {
+                // Driver not published yet; keep highest-priority opened segment ready
+                driverHandshakeVerified = false
+                return candidate
+            }
+
+            if let diag = Self.queryDriverDiagnostics(virtualDeviceID: vID) {
+                if diag.mapped && diag.backend == tier {
+                    if let prev = firstOpenedHandle {
+                        ft_shm_close_host(prev, false)
+                    }
+                    driverHandshakeVerified = true
+                    logger.info("Verified CoreAudio HAL SHM handshake on backend \(tier) (\(diag.raw, privacy: .public))")
+                    return candidate
+                }
+                logger.warning("SHM tier \(tier) not mapped by driver (\(diag.raw, privacy: .public)); trying next tier")
+            } else {
+                // Older driver without 'ftdg' custom property: Tier 1 /private/tmp is authoritative
+                driverHandshakeVerified = true
+                return candidate
+            }
+
+            if firstOpenedHandle == nil {
+                firstOpenedHandle = candidate
+            } else {
+                ft_shm_close_host(candidate, false)
+            }
+        }
+
+        driverHandshakeVerified = false
+        return firstOpenedHandle
+    }
+
+    private func verifyDriverSHMHandshakeIfNeeded() {
+        let vID = driverManager.virtualDeviceID
+        guard vID.isValid, let currentHandle = shmHandle else { return }
+
+        let currentBackend = ft_shm_get_backend_id(currentHandle)
+        guard let diag = Self.queryDriverDiagnostics(virtualDeviceID: vID) else { return }
+
+        if diag.mapped && diag.backend == currentBackend {
+            driverHandshakeVerified = true
+            return
+        }
+
+        // Driver restarted or needed a fallback tier: re-negotiate and hot-swap handle on active renderers
+        let hostPID = Int32(getpid())
+        if let newHandle = negotiateAndOpenHostSHM(hostPID: hostPID) {
+            if newHandle != currentHandle {
+                for renderer in renderers.values {
+                    renderer.updateSHMHandle(newHandle)
+                }
+                shmHandle = newHandle
+                ft_shm_close_host(currentHandle, false)
+            }
+        }
+    }
+
+    private struct DriverDiagSnapshot {
+        let raw: String
+        let backend: UInt32
+        let mapped: Bool
+    }
+
+    private static func queryDriverDiagnostics(virtualDeviceID: AudioDeviceID) -> DriverDiagSnapshot? {
+        guard virtualDeviceID.isValid else { return nil }
+        var addr = AudioObjectPropertyAddress(
+            mSelector: AudioObjectPropertySelector(FT_BRIDGE_DIAG_SELECTOR),
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        guard AudioObjectHasProperty(virtualDeviceID, &addr) else { return nil }
+
+        var unmanaged: Unmanaged<CFString>?
+        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        let status = withUnsafeMutablePointer(to: &unmanaged) { ptr in
+            AudioObjectGetPropertyData(virtualDeviceID, &addr, 0, nil, &size, UnsafeMutableRawPointer(ptr))
+        }
+        guard status == noErr, let cfStr = unmanaged?.takeRetainedValue() else { return nil }
+        let raw = cfStr as String
+
+        var backend: UInt32 = 0
+        var mapped = false
+        for part in raw.split(separator: ";") {
+            let kv = part.split(separator: "=", maxSplits: 1)
+            guard kv.count == 2 else { continue }
+            if kv[0] == "backend", let b = UInt32(kv[1]) {
+                backend = b
+            } else if kv[0] == "mapped" {
+                mapped = (kv[1] == "1")
+            }
+        }
+        return DriverDiagSnapshot(raw: raw, backend: backend, mapped: mapped)
     }
 
     // MARK: - Controller & Chain Management
 
     func registerController(_ controller: HALAppStreamController) {
         activeControllers[controller.app.id] = controller
-        rebuildGlobalClaimedPIDs()
         reconcileRenderers()
+        rebuildGlobalClaimedPIDs()
     }
 
     func unregisterController(_ controller: HALAppStreamController) {
@@ -854,13 +1012,14 @@ final class HALSharedOutputRouter {
         renderers[deviceUID] = renderer
         updateSystemAudioDesignation()
         _ = renderer.start()
-        logger.debug("Started pure-output AUHAL renderer for \(device.name) @ \(Int(renderer.sampleRate)) Hz")
+        logger.info("Started pure-output AUHAL renderer for \(device.name) @ \(Int(renderer.sampleRate)) Hz")
         return renderer
     }
 
     func handlePhysicalDeviceSampleRateChanged(uid: String, newRate: Double) {
         guard let renderer = renderers[uid] else { return }
         _ = renderer.reconfigureSampleRate(newRate)
+        rebuildGlobalClaimedPIDs()
     }
 
     func handlePhysicalDeviceDisconnected(uid: String) {
@@ -868,6 +1027,7 @@ final class HALSharedOutputRouter {
             renderer.stop()
         }
         reconcileRenderers()
+        rebuildGlobalClaimedPIDs()
     }
 
     /// Ensures the active default/system physical device renderer stays warm for unclaimed system sounds,
@@ -890,6 +1050,8 @@ final class HALSharedOutputRouter {
                 logger.debug("Stopped idle AUHAL renderer for \(renderer.deviceName)")
             }
         }
+
+        rebuildGlobalClaimedPIDs()
     }
 
     func refreshUnclaimedSystemAudioGain() {
@@ -898,6 +1060,7 @@ final class HALSharedOutputRouter {
 
     private func resolveUnclaimedSystemTargetUID() -> String? {
         if let realVM = deviceVolumeMonitor as? DeviceVolumeMonitor,
+           !realVM.isSystemFollowingDefault,
            let sysUID = realVM.systemDeviceUID,
            sysUID != HALDriverManager.virtualDeviceUID,
            deviceMonitor.device(for: sysUID) != nil {
@@ -907,6 +1070,12 @@ final class HALSharedOutputRouter {
            defUID != HALDriverManager.virtualDeviceUID,
            deviceMonitor.device(for: defUID) != nil {
             return defUID
+        }
+        if let realVM = deviceVolumeMonitor as? DeviceVolumeMonitor,
+           let sysUID = realVM.systemDeviceUID,
+           sysUID != HALDriverManager.virtualDeviceUID,
+           deviceMonitor.device(for: sysUID) != nil {
+            return sysUID
         }
         return deviceMonitor.outputDevices.first(where: { $0.uid != HALDriverManager.virtualDeviceUID })?.uid
     }
@@ -926,7 +1095,11 @@ final class HALSharedOutputRouter {
 
     private func rebuildGlobalClaimedPIDs() {
         var allPIDs = Set<pid_t>()
-        for controller in activeControllers.values {
+        for controller in activeControllers.values where !controller.activeChains.isEmpty {
+            let hasActiveRenderer = controller.activeChains.keys.contains { uid in
+                renderers[uid]?.isRunning == true
+            }
+            guard hasActiveRenderer else { continue }
             for p in controller.resolvedPIDs where p > 0 {
                 allPIDs.insert(p)
             }
@@ -940,6 +1113,12 @@ final class HALSharedOutputRouter {
         guard isRunning, let handle = shmHandle else { return }
         let hostPID = Int32(getpid())
         ft_shm_touch_heartbeat(handle, hostPID)
+
+        // Periodically verify SHM attachment (and recover automatically if coreaudiod restarted)
+        handshakeTickCounter &+= 1
+        if !driverHandshakeVerified || listenedVirtualID != driverManager.virtualDeviceID || (handshakeTickCounter % 20 == 0) {
+            verifyDriverSHMHandshakeIfNeeded()
+        }
 
         // Refresh helper PIDs on active controllers in case an app spawned a new WebKit/Chrome audio helper
         var pidsChanged = false

@@ -808,6 +808,17 @@ final class DeviceVolumeMonitor: DeviceVolumeProviding {
         logger.debug("System output device changed")
         refreshSystemDevice()
 
+        // While Zero-Dot redirection is active, macOS may transiently mirror FineTune Audio onto
+        // DefaultSystemOutputDevice when DefaultOutputDevice switches; re-point to physical speaker
+        // rather than clearing isSystemFollowingDefault.
+        if isVirtualDefaultRedirectionActive, systemDeviceUID == HALDriverManager.virtualDeviceUID {
+            if isSystemFollowingDefault, defaultDeviceID.isValid, defaultDeviceID != virtualDriverDeviceID {
+                setSystemDevice(defaultDeviceID)
+                refreshSystemDevice()
+            }
+            return
+        }
+
         // Detect if external change broke "follow default" state
         if isSystemFollowingDefault {
             let stillFollowing = (systemDeviceUID == defaultDeviceUID)

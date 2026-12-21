@@ -3,9 +3,9 @@
 
 /*
  * FineTuneSHMBridge.h
- * Pure C99 Swift-importable bridging header (no <stdatomic.h> or variadic shm_open exposed to Swift).
+ * Pure C99 Swift-importable bridging header (no <stdatomic.h> or variadic syscalls exposed to Swift).
  * Provides real-time safe lock-free readers, PI-controlled 4-point Hermite cubic ASRC,
- * and shared memory lifecycle management for FineTune's Swift 6 Dual-Engine Host.
+ * and Seatbelt-compatible shared memory lifecycle management for FineTune's Swift 6 Dual-Engine Host.
  */
 
 #include <stdint.h>
@@ -16,9 +16,16 @@
 extern "C" {
 #endif
 
-#define FT_BRIDGE_MAX_CLIENTS   32
-#define FT_BRIDGE_OVERFLOW_SLOT 32 /* Index 32 addresses overflow_slot */
-#define FT_BRIDGE_TOTAL_SLOTS   33
+#define FT_BRIDGE_MAX_CLIENTS           32
+#define FT_BRIDGE_OVERFLOW_SLOT         32 /* Index 32 addresses overflow_slot */
+#define FT_BRIDGE_TOTAL_SLOTS           33
+
+#define FT_BRIDGE_BACKEND_NONE          0u
+#define FT_BRIDGE_BACKEND_TMP_FILE      1u
+#define FT_BRIDGE_BACKEND_PREFS_FILE    2u
+#define FT_BRIDGE_BACKEND_POSIX_AUDIOIO 3u
+
+#define FT_BRIDGE_DIAG_SELECTOR         0x66746467u /* 'ftdg' */
 
 typedef struct FTShmHandle FTShmHandle;
 
@@ -33,6 +40,18 @@ typedef struct {
     float    driver_peak;
     char     bundle_id[128];
 } FTClientSlotSnapshot;
+
+typedef struct {
+    uint32_t backend_id;
+    uint32_t active_clients;
+    int32_t  host_pid;
+    uint64_t host_heartbeat_ns;
+    uint64_t driver_heartbeat_ns;
+    uint64_t start_io_calls;
+    uint64_t process_output_calls;
+    uint64_t write_mix_calls;
+    double   driver_sample_rate;
+} FTShmTelemetry;
 
 /*
  * Per-(Slot, PhysicalOutputDevice) lock-free consumer & Adaptive Resampler (ASRC) state.
@@ -52,14 +71,21 @@ typedef struct {
 /* Monotonic clock in nanoseconds (CLOCK_UPTIME_RAW on macOS) */
 uint64_t ft_monotonic_ns(void);
 
-/* Open or create /finetune_hal_v1 with 0666 permissions & XNU single-ftruncate guard */
+/* Open or create specific Seatbelt-compatible backend with explicit 0666 permissions */
+FTShmHandle* ft_shm_open_host_backend(int32_t host_pid, uint32_t backend_id);
+
+/* Convenience wrapper: opens Tier 1 (/private/tmp/finetune_hal_v3.shm) */
 FTShmHandle* ft_shm_open_host(int32_t host_pid);
 
-/* Unmap and close handle (pass unlink_segment=true only during full driver uninstall) */
+/* Unmap and close handle (pass unlink_segment=true only during full driver uninstall or tests) */
 void ft_shm_close_host(FTShmHandle* handle, bool unlink_segment);
 
-/* Update host liveness heartbeat & verify driver connection */
+/* Update host liveness heartbeat */
 void ft_shm_touch_heartbeat(FTShmHandle* handle, int32_t host_pid);
+
+/* Query active backend ID and live driver/host telemetry */
+uint32_t ft_shm_get_backend_id(const FTShmHandle* handle);
+bool     ft_shm_get_telemetry(const FTShmHandle* handle, FTShmTelemetry* out_telemetry);
 
 /* Read global virtual device state (sample rate, F10-F12 master volume & mute) */
 double   ft_shm_get_driver_sample_rate(const FTShmHandle* handle);

@@ -1,8 +1,8 @@
 /*
  * test_shm_and_asrc.c
- * Automated verification suite for FineTuneSHM protocol, SPMC lock-free ring buffer,
- * PID slot matching, cross-sample-rate routing (48k -> 44.1k & 96k), and 10-minute
- * +150 ppm crystal drift lock.
+ * Automated verification suite for FineTuneSHM v3 protocol, 3-tier Seatbelt backends,
+ * SPMC lock-free ring buffer, PID slot matching, cross-sample-rate routing (48k -> 44.1k & 96k),
+ * and 10-minute +150 ppm crystal drift lock.
  */
 
 #define _POSIX_C_SOURCE 200809L
@@ -31,7 +31,7 @@ static void simulate_driver_write(FineTuneSHM* shm,
     FTClientSlot* slot = &shm->slots[slot_idx];
     uint64_t w_seq = atomic_load_explicit(&slot->write_seq, memory_order_relaxed);
 
-    if (w_seq == 0 || cycle_sample_time != slot->expected_sample_time) {
+    if (w_seq == 0 || (cycle_sample_time != 0 && slot->expected_sample_time != 0 && cycle_sample_time != slot->expected_sample_time)) {
         uint64_t preStart = (w_seq >= FT_PRE_ROLL_FRAMES) ? (w_seq - FT_PRE_ROLL_FRAMES) : 0ULL;
         for (uint64_t f = preStart; f < w_seq; ++f) {
             uint32_t idx = ((uint32_t)f) & FT_RING_MASK;
@@ -64,21 +64,35 @@ static void simulate_driver_write(FineTuneSHM* shm,
 }
 
 int main(void) {
-    printf("[1/4] Verifying SHM layout, cache-line alignment & PID bitmask matcher...\n");
+    printf("[1/5] Verifying SHM v3 layout, cache-line alignment & 3-tier Seatbelt backends...\n");
     printf("      sizeof(FineTuneSHM) = %.2f MB (%zu bytes)\n",
            (double)sizeof(FineTuneSHM) / (1024.0 * 1024.0), sizeof(FineTuneSHM));
     assert(offsetof(FTClientSlot, write_seq) % 64 == 0);
     assert(offsetof(FTClientSlot, pcm) % 64 == 0);
 
+    /* Verify Tier 2 & Tier 3 open/close cleanly */
+    FTShmHandle* tier2 = ft_shm_open_host_backend((int32_t)getpid(), FT_BRIDGE_BACKEND_PREFS_FILE);
+    assert(tier2 != NULL);
+    assert(ft_shm_get_backend_id(tier2) == FT_BRIDGE_BACKEND_PREFS_FILE);
+    ft_shm_close_host(tier2, true);
+
+    FTShmHandle* tier3 = ft_shm_open_host_backend((int32_t)getpid(), FT_BRIDGE_BACKEND_POSIX_AUDIOIO);
+    assert(tier3 != NULL);
+    assert(ft_shm_get_backend_id(tier3) == FT_BRIDGE_BACKEND_POSIX_AUDIOIO);
+    ft_shm_close_host(tier3, true);
+
+    /* Verify primary Tier 1 (/private/tmp/finetune_hal_v3.shm) + O_RDWR driver attach */
     FTShmHandle* host = ft_shm_open_host((int32_t)getpid());
     assert(host != NULL);
+    assert(ft_shm_get_backend_id(host) == FT_BRIDGE_BACKEND_TMP_FILE);
 
-    int drv_fd = shm_open(FT_SHM_NAME, O_RDWR, 0666);
+    int drv_fd = open(FT_SHM_TMP_PATH, O_RDWR);
     assert(drv_fd >= 0);
     FineTuneSHM* drv_shm = (FineTuneSHM*)mmap(NULL, sizeof(FineTuneSHM),
                                               PROT_READ | PROT_WRITE, MAP_SHARED, drv_fd, 0);
     assert(drv_shm != MAP_FAILED);
     assert(drv_shm->magic == FT_SHM_MAGIC);
+    assert(drv_shm->version == FT_SHM_VERSION);
 
     FTClientSlot* slot0 = &drv_shm->slots[0];
     atomic_store_explicit(&slot0->client_id, 42u, memory_order_relaxed);
@@ -104,7 +118,14 @@ int main(void) {
     assert(matched == ((1u << 0) | (1u << 3)));
     atomic_store_explicit(&slot3->state, 0u, memory_order_release);
 
-    printf("[2/4] Simulating 10-minute (600s) +150 ppm crystal drift & multi-device SPMC broadcast...\n");
+    printf("[2/5] Verifying host re-open preserves live driver slots without wiping PIDs...\n");
+    FTShmHandle* host_reopen = ft_shm_open_host((int32_t)getpid());
+    assert(host_reopen != NULL);
+    assert(ft_shm_match_pid_slots(host_reopen, query_pids, 1) == (1u << 0));
+    ft_shm_close_host(host_reopen, false);
+    ft_shm_touch_heartbeat(host, (int32_t)getpid());
+
+    printf("[3/5] Simulating 10-minute (600s) +150 ppm crystal drift & multi-device SPMC broadcast...\n");
     FTStreamReaderState readerA, readerB;
     ft_reader_init(&readerA);
     ft_reader_init(&readerB);
@@ -185,7 +206,7 @@ int main(void) {
     assert(final_fill_A > 900.0 && final_fill_A < 2200.0);
     assert(final_fill_B > 900.0 && final_fill_B < 2200.0);
 
-    printf("[3/4] Testing pause / sample-time gap / resume pre-roll silence protection...\n");
+    printf("[4/5] Testing pause / sample-time gap / resume pre-roll silence protection...\n");
     driver_sample_clock += 480000ULL;
     for (uint32_t i = 0; i < block * 2u; ++i) in_buf[i] = 0.25f;
     simulate_driver_write(drv_shm, 0, in_buf, block, driver_sample_clock);
@@ -196,12 +217,16 @@ int main(void) {
     assert(fabsf(outA[0]) < 0.02f);
     printf("      First sample after pause ramp-in = %.5f (zero pop/click verified)\n", outA[0]);
 
-    printf("[4/4] Testing native volume/mute sequence sync & cleanup...\n");
+    printf("[5/5] Testing telemetry & native volume/mute sequence sync...\n");
     uint64_t seq0 = ft_shm_get_volume_change_seq(host);
     atomic_store_explicit(&drv_shm->master_volume_scalar, 0.42f, memory_order_relaxed);
     atomic_fetch_add_explicit(&drv_shm->volume_change_seq, 1ULL, memory_order_release);
     assert(ft_shm_get_volume_change_seq(host) == seq0 + 1ULL);
     assert(fabsf(ft_shm_get_master_volume(host) - 0.42f) < 1e-5f);
+
+    FTShmTelemetry tel;
+    assert(ft_shm_get_telemetry(host, &tel));
+    assert(tel.backend_id == FT_BRIDGE_BACKEND_TMP_FILE);
 
     munmap(drv_shm, sizeof(FineTuneSHM));
     close(drv_fd);

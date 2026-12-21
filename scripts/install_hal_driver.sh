@@ -3,9 +3,10 @@ set -euo pipefail
 
 # install_hal_driver.sh
 # Installs FineTuneHAL.driver into /Library/Audio/Plug-Ins/HAL with strict _coreaudiod
-# traversal permissions (755 root:wheel), registers the user-level SIGKILL fail-safe
-# LaunchAgent watchdog, forces coreaudiod reload via SIGKILL (`killall -9 coreaudiod`,
-# since coreaudiod catches and ignores SIGTERM), and verifies device publication.
+# traversal permissions (755 root:wheel), cleans stale shared memory files, pre-seeds
+# the Seatbelt-whitelisted /Library/Preferences/Audio fallback segment (0666), registers
+# the user-level SIGKILL fail-safe LaunchAgent watchdog, forces both Core-Audio-Driver-Service
+# and coreaudiod reload via SIGKILL, and verifies device publication.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -29,6 +30,8 @@ WATCHDOG_PLIST="${STAGE_DIR}/com.finetune.hal.watchdog.plist"
 HAL_DIR="/Library/Audio/Plug-Ins/HAL"
 TARGET_DRIVER="${HAL_DIR}/FineTuneHAL.driver"
 INSTALL_BIN_DIR="/usr/local/bin"
+PREFS_AUDIO_DIR="/Library/Preferences/Audio"
+PREFS_SHM_FILE="${PREFS_AUDIO_DIR}/finetune_hal_v3.shm"
 
 if [[ ! -d "${DRIVER_BUNDLE}" ]]; then
     echo "[Error] ${DRIVER_BUNDLE} not found. Run 'make driver' first." >&2
@@ -49,10 +52,22 @@ if [[ -n "${REAL_USER}" && "${REAL_USER}" != "root" ]]; then
     REAL_HOME="$(dscl . -read "/Users/${REAL_USER}" NFSHomeDirectory 2>/dev/null | awk '{print $2}' || true)"
 fi
 
-echo "[1/5] Enforcing /Library/Audio/Plug-Ins/HAL traversal permissions (755 root:wheel)..."
+echo "[1/5] Enforcing /Library/Audio/Plug-Ins/HAL & shared-memory permissions..."
 mkdir -p "${HAL_DIR}"
 chown root:wheel /Library/Audio /Library/Audio/Plug-Ins "${HAL_DIR}"
 chmod 755 /Library/Audio /Library/Audio/Plug-Ins "${HAL_DIR}"
+
+# Clean any stale cross-UID SHM files and pre-seed Seatbelt Tier-2 fallback file (0666)
+rm -f /private/tmp/finetune_hal_v1* /private/tmp/finetune_hal_v2* /private/tmp/finetune_hal_v3.shm 2>/dev/null || true
+mkdir -p "${PREFS_AUDIO_DIR}"
+chmod 755 "${PREFS_AUDIO_DIR}" 2>/dev/null || true
+: > "${PREFS_SHM_FILE}"
+if [[ -n "${REAL_USER}" && "${REAL_USER}" != "root" ]]; then
+    chown "${REAL_USER}:wheel" "${PREFS_SHM_FILE}" 2>/dev/null || chown root:wheel "${PREFS_SHM_FILE}"
+else
+    chown root:wheel "${PREFS_SHM_FILE}"
+fi
+chmod 666 "${PREFS_SHM_FILE}"
 
 echo "[2/5] Installing FineTuneHAL.driver..."
 rm -rf "${TARGET_DRIVER}"
@@ -107,9 +122,10 @@ is_driver_published() {
 }
 
 reload_and_wait_coreaudiod() {
-    # IMPORTANT: coreaudiod catches and ignores SIGTERM (`killall coreaudiod`, FB7244673),
-    # and `launchctl kickstart` is blocked by SIP (error 150) on macOS 14.4+.
-    # SIGKILL (`killall -9 coreaudiod`) is required for launchd to respawn coreaudiod and rescan HAL plug-ins.
+    # Restart BOTH out-of-process Core-Audio-Driver-Service.helper (so the newly installed
+    # FineTuneHAL Mach-O binary is guaranteed to reload) AND coreaudiod via SIGKILL.
+    killall -9 com.apple.audio.Core-Audio-Driver-Service.helper 2>/dev/null || true
+    pkill -9 -f "Core-Audio-Driver-Service" 2>/dev/null || true
     pkill -9 -f "FineTuneHAL.driver" 2>/dev/null || true
     killall -9 coreaudiod 2>/dev/null || true
 
@@ -122,15 +138,14 @@ reload_and_wait_coreaudiod() {
     return 1
 }
 
-echo "[5/5] Restarting coreaudiod daemon (SIGKILL reload)..."
+echo "[5/5] Restarting coreaudiod & Core-Audio-Driver-Service (SIGKILL reload)..."
 if reload_and_wait_coreaudiod; then
-    "${INSTALL_BIN_DIR}/finetune-audio-ctl" --status 2>/dev/null | grep -E "Zero-Dot Driver|FineTune Audio" || true
-    echo "FineTuneHAL.driver installed and loaded."
+    "${INSTALL_BIN_DIR}/finetune-audio-ctl" --status 2>/dev/null | grep -E "Zero-Dot Driver|Driver Telemetry|FineTune Audio" || true
+    echo "FineTuneHAL.driver v1.9.7 installed and loaded."
     exit 0
 fi
 
 # Fallback for macOS 27+ HALS_RemotePlugInRegistrar: test pure ld64 linker-signed Mach-O
-# (`flags=0x20002(adhoc,linker-signed)` with no bundle _CodeSignature seal)
 if [[ -z "${DEV_ID_CERT}" && -f "${RAW_MACHO_GZ}" ]]; then
     echo "[Info] Retrying with pure ld64 linker-signed Mach-O bundle layout for macOS 27+..."
     rm -rf "${TARGET_DRIVER}/Contents/_CodeSignature"
@@ -141,8 +156,8 @@ if [[ -z "${DEV_ID_CERT}" && -f "${RAW_MACHO_GZ}" ]]; then
     chmod 644 "${TARGET_DRIVER}/Contents/Info.plist"
 
     if reload_and_wait_coreaudiod; then
-        "${INSTALL_BIN_DIR}/finetune-audio-ctl" --status 2>/dev/null | grep -E "Zero-Dot Driver|FineTune Audio" || true
-        echo "FineTuneHAL.driver installed and loaded (linker-signed mode)."
+        "${INSTALL_BIN_DIR}/finetune-audio-ctl" --status 2>/dev/null | grep -E "Zero-Dot Driver|Driver Telemetry|FineTune Audio" || true
+        echo "FineTuneHAL.driver v1.9.7 installed and loaded (linker-signed mode)."
         exit 0
     fi
 fi
