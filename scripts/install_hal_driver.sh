@@ -141,7 +141,7 @@ reload_and_wait_coreaudiod() {
 echo "[5/5] Restarting coreaudiod & Core-Audio-Driver-Service (SIGKILL reload)..."
 if reload_and_wait_coreaudiod; then
     "${INSTALL_BIN_DIR}/finetune-audio-ctl" --status 2>/dev/null | grep -E "Zero-Dot Driver|Driver Telemetry|FineTune Audio" || true
-    echo "FineTuneHAL.driver v1.9.7 installed and loaded."
+    echo "FineTuneHAL.driver v1.9.8 installed and loaded."
     exit 0
 fi
 
@@ -157,7 +157,7 @@ if [[ -z "${DEV_ID_CERT}" && -f "${RAW_MACHO_GZ}" ]]; then
 
     if reload_and_wait_coreaudiod; then
         "${INSTALL_BIN_DIR}/finetune-audio-ctl" --status 2>/dev/null | grep -E "Zero-Dot Driver|Driver Telemetry|FineTune Audio" || true
-        echo "FineTuneHAL.driver v1.9.7 installed and loaded (linker-signed mode)."
+        echo "FineTuneHAL.driver v1.9.8 installed and loaded (linker-signed mode)."
         exit 0
     fi
 fi

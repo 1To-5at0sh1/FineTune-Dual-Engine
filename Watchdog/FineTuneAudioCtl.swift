@@ -2,14 +2,14 @@ import Foundation
 import CoreAudio
 
 /// Standalone Zero-Permission CLI Utility & SIGKILL Fail-Safe Watchdog (`finetune-audio-ctl`).
-/// Restores macOS Default Output back to the user's physical speaker/headphones if FineTune
+/// Restores macOS Default Output back to the user's physical speaker/headphones if FineTune Dual Engine
 /// exits abnormally (`SIGKILL`) while `com.finetune.hal.virtual-output` is pinned as default,
 /// and reports live CoreAudio HAL SHM & IO telemetry (`--status`).
 ///
 /// Usage:
 ///   finetune-audio-ctl --status         # Print physical & virtual output device status + driver SHM/IO telemetry
 ///   finetune-audio-ctl --restore        # Immediately restore Default Output to physical hardware
-///   finetune-audio-ctl --watchdog-loop  # LaunchAgent daemon: auto-restore if FineTune is not running
+///   finetune-audio-ctl --watchdog-loop  # LaunchAgent daemon: auto-restore if FineTune Dual Engine is not running
 
 private struct WatchdogOutputDevice {
     let id: AudioDeviceID
@@ -185,7 +185,7 @@ private enum WatchdogCoreAudio {
 
 enum FineTuneAudioCtlMain {
     private static func hostProcessIsAlive() -> Bool {
-        for procName in ["FineTune", "FineTuneHALHost"] {
+        for procName in ["FineTune", "FineTune Dual Engine", "FineTuneHALHost"] {
             let task = Process()
             task.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
             task.arguments = ["-x", procName]
@@ -217,7 +217,7 @@ enum FineTuneAudioCtlMain {
                        current.uid == WatchdogCoreAudio.virtualDeviceUID,
                        !hostProcessIsAlive() {
                         if let restored = WatchdogCoreAudio.restorePhysicalOutput() {
-                            fputs("[FineTuneWatchdog] FineTune exited unexpectedly; restored output to \(restored.name)\n", stderr)
+                            fputs("[FineTuneWatchdog] FineTune Dual Engine exited unexpectedly; restored output to \(restored.name)\n", stderr)
                         }
                     }
                 }
@@ -225,7 +225,7 @@ enum FineTuneAudioCtlMain {
             }
         }
 
-        print("=== FineTune Dual-Engine HAL Status (v1.9.7) ===")
+        print("=== FineTune Dual Engine HAL Status (v1.9.8) ===")
         let allDevices = WatchdogCoreAudio.listOutputDevices(includeVirtual: true)
         if let virtualDev = allDevices.first(where: { $0.uid == WatchdogCoreAudio.virtualDeviceUID }) {
             print("Zero-Dot Driver: LOADED (ObjectID \(virtualDev.id), UID: \(virtualDev.uid))")
@@ -233,7 +233,7 @@ enum FineTuneAudioCtlMain {
                 print("Driver Telemetry: \(diag)")
             }
         } else {
-            print("Zero-Dot Driver: NOT LOADED (Install via FineTune Settings -> Audio -> Install Driver, or `make install-driver`)")
+            print("Zero-Dot Driver: NOT LOADED (Install via FineTune Dual Engine Settings -> Audio -> Install Driver, or `make install-driver`)")
         }
 
         if let current = WatchdogCoreAudio.currentDefaultOutput() {

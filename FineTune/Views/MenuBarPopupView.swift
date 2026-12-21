@@ -115,6 +115,9 @@ struct MenuBarPopupView: View {
                     defaultDevicesStatus
                 }
                 Spacer()
+                if updateManager.hasUpdateAvailable {
+                    updateAvailableButton
+                }
                 if audioEngine.audioEngineBackend == .halZeroDot && audioEngine.halDriverManager.isDriverLoaded {
                     hardwarePassthroughButton
                 }
@@ -253,6 +256,26 @@ struct MenuBarPopupView: View {
         }
     }
 
+    // MARK: - OTA Update Available Header Pill
+
+    private var updateAvailableButton: some View {
+        let ver = updateManager.availableRelease?.version ?? "new"
+        return Button("Update Available (v\(ver))", systemImage: "arrow.down.circle.fill") {
+            openSettingsToUpdates()
+        }
+        .labelStyle(.iconOnly)
+        .buttonStyle(.plain)
+        .font(.system(size: 12, weight: .bold))
+        .symbolRenderingMode(.hierarchical)
+        .foregroundStyle(Color.accentColor)
+        .frame(
+            minWidth: DesignTokens.Dimensions.minTouchTarget,
+            minHeight: DesignTokens.Dimensions.minTouchTarget
+        )
+        .contentShape(Rectangle())
+        .help("FineTune Dual Engine v\(ver) OTA update available — click to install")
+    }
+
     // MARK: - Direct Hardware Passthrough Button (Zero-Dot HAL Mode)
 
     private var hardwarePassthroughButton: some View {
@@ -353,6 +376,14 @@ struct MenuBarPopupView: View {
         openSettings()
     }
 
+    private func openSettingsToUpdates() {
+        openSettingsWindow()
+        NotificationCenter.default.post(name: .fineTuneOpenSettingsSection, object: "updates")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+            NotificationCenter.default.post(name: .fineTuneOpenSettingsSection, object: "updates")
+        }
+    }
+
     // MARK: - Main Content
 
     @ViewBuilder
@@ -387,8 +418,8 @@ struct MenuBarPopupView: View {
                 .font(DesignTokens.Typography.caption)
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                 .glassButtonStyle()
-                .accessibilityLabel("Quit FineTune")
-                .help("Quit FineTune (⌘Q)")
+                .accessibilityLabel("Quit FineTune Dual Engine")
+                .help("Quit FineTune Dual Engine (⌘Q)")
             }
         }
     }

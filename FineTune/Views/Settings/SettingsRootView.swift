@@ -53,13 +53,18 @@ struct SettingsRootView: View {
                 .tabItem { Label("Updates", systemImage: "arrow.triangle.2.circlepath") }
                 .tag(Section.updates)
 
-            AboutTab()
+            AboutTab(updateManager: updateManager)
                 .tabItem { Label("About", systemImage: "info.circle") }
                 .tag(Section.about)
         }
         .frame(width: 720, height: 560)
         .preferredColorScheme(settings.appSettings.appearance.swiftUIColorScheme)
         .background(WindowAppearanceBridge(appearance: settings.appSettings.appearance.nsAppearance))
-        .background(WindowTitleBridge(title: "FineTune Settings"))
+        .background(WindowTitleBridge(title: "FineTune Dual Engine Settings"))
+        .onReceive(NotificationCenter.default.publisher(for: .fineTuneOpenSettingsSection)) { note in
+            if let raw = note.object as? String, let target = Section(rawValue: raw) {
+                selection = target
+            }
+        }
     }
 }

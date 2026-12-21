@@ -87,7 +87,7 @@ struct AudioTab: View {
             case .authorized:
                 return "Active · Driverless CoreAudio Process Tap · Shows macOS purple recording dot"
             case .denied:
-                return "Permission denied · Enable FineTune in System Settings → Screen & System Audio Recording"
+                return "Permission denied · Enable FineTune Dual Engine in System Settings → Screen & System Audio Recording"
             case .unknown:
                 return "System Audio Recording permission required to capture per-app streams"
             }

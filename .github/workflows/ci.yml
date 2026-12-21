@@ -13,7 +13,7 @@ concurrency:
 jobs:
   build-and-test:
     runs-on: macos-26
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -23,16 +23,19 @@ jobs:
         with:
           xcode-version: latest-stable
 
-      - name: Build
-        run: |
-          xcodebuild build \
-            -project FineTune.xcodeproj \
-            -scheme FineTune \
-            -configuration Debug \
-            CODE_SIGN_IDENTITY=- \
-            CODE_SIGNING_REQUIRED=NO
+      - name: Run Lock-Free Shared Memory & ASRC Drift Tests
+        run: make test
 
-      - name: Test
+      - name: Build Universal HAL Driver & FineTune Dual Engine.app
+        env:
+          FT_GITHUB_REPO: ${{ github.repository }}
+        run: |
+          chmod +x scripts/*.sh
+          ./scripts/build_hal_components.sh build/HALSupport
+          ./scripts/build_app.sh
+          test -d "build/FineTune Dual Engine.app"
+
+      - name: Run Unit Tests
         run: |
           xcodebuild test \
             -project FineTune.xcodeproj \
@@ -43,7 +46,7 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             -resultBundlePath build/TestResults.xcresult
 
-      - name: Upload test results
+      - name: Upload Test Results
         if: always()
         uses: actions/upload-artifact@v4
         with:

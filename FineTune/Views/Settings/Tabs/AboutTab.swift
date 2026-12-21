@@ -4,6 +4,8 @@ import SwiftUI
 
 @MainActor
 struct AboutTab: View {
+    @ObservedObject var updateManager: UpdateManager
+
     private var versionShort: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
     }
@@ -22,18 +24,18 @@ struct AboutTab: View {
         VStack(spacing: 0) {
             Spacer()
 
-            VStack(spacing: 10) {
+            VStack(spacing: 12) {
                 Image(nsImage: NSApp.applicationIconImage ?? NSImage())
                     .resizable()
                     .interpolation(.high)
                     .frame(width: 96, height: 96)
 
                 VStack(spacing: 4) {
-                    Text("FineTune")
+                    Text("FineTune Dual Engine")
                         .font(.system(size: 22, weight: .semibold))
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
 
-                    Text("Dual Engine")
+                    Text("Zero-Dot HAL · Dual Audio Engine")
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                 }
@@ -41,6 +43,27 @@ struct AboutTab: View {
                 Text("Version \(versionShort) (\(buildNumber))")
                     .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(.secondary)
+
+                if let release = updateManager.availableRelease {
+                    Button {
+                        NotificationCenter.default.post(name: .fineTuneOpenSettingsSection, object: "updates")
+                    } label: {
+                        Label("Update Available (v\(release.version))", systemImage: "arrow.down.circle.fill")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .padding(.top, 4)
+                } else {
+                    Button {
+                        NotificationCenter.default.post(name: .fineTuneOpenSettingsSection, object: "updates")
+                        updateManager.checkForUpdates()
+                    } label: {
+                        Text("Check for Updates…")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .padding(.top, 4)
+                }
             }
 
             Spacer()

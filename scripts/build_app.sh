@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # build_app.sh
-# Builds FineTune.app (Release) into ./build/FineTune.app.
+# Builds "FineTune Dual Engine.app" (Release) into "./build/FineTune Dual Engine.app".
 # Strategy:
 #   1. If Xcode.app is installed (active via xcode-select OR present in /Applications/Xcode*.app),
 #      uses `xcodebuild` automatically (exporting DEVELOPER_DIR even if xcode-select points to CLT).
@@ -10,17 +10,105 @@ set -euo pipefail
 #      automatically selects a SwiftUIMacros-compatible SDK (e.g. MacOSX26.sdk when macOS 27 CLT
 #      omits libSwiftUIMacros.dylib), resolves SwiftPM dependencies, strips Xcode-only `#Preview`
 #      blocks from both app sources and third-party checkouts (e.g. KeyboardShortcuts Recorder.swift),
-#      and builds a complete native FineTune.app bundle embedding Sparkle.framework, resource bundles,
-#      AppIcon.icns, MenuBarIcon.pdf, and HALSupport.
+#      and builds a complete native "FineTune Dual Engine.app" bundle embedding Sparkle.framework,
+#      resource bundles, AppIcon.icns, MenuBarIcon.pdf, and HALSupport.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 BUILD_DIR="${ROOT_DIR}/build"
 HAL_STAGE_DIR="${BUILD_DIR}/HALSupport"
 DERIVED_DATA="${BUILD_DIR}/DerivedData"
-OUT_APP="${BUILD_DIR}/FineTune.app"
+APP_BUNDLE_NAME="FineTune Dual Engine.app"
+OUT_APP="${BUILD_DIR}/${APP_BUNDLE_NAME}"
+LEGACY_OUT_APP="${BUILD_DIR}/FineTune.app"
+
+APP_VERSION="${APP_VERSION:-1.9.8}"
+APP_BUILD="${APP_BUILD:-8}"
+CODESIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
+
+detect_github_repo_slug() {
+    if [[ -n "${FT_GITHUB_REPO:-}" ]]; then
+        echo "${FT_GITHUB_REPO}"
+        return 0
+    fi
+    local origin_url
+    origin_url="$(git -C "${ROOT_DIR}" remote get-url origin 2>/dev/null || true)"
+    if [[ "${origin_url}" == *"github.com"* ]]; then
+        local slug
+        slug="$(echo "${origin_url}" | sed -E 's#.*github\.com[:/]([^/]+/[^/.]+)(\.git)?$#\1#')"
+        if [[ "${slug}" == */* && "${slug}" != "ronitsingh10/FineTune" ]]; then
+            echo "${slug}"
+            return 0
+        fi
+    fi
+    echo "1To-5at0sh1/FineTune-Dual-Engine"
+}
+
+RESOLVED_GITHUB_REPO="$(detect_github_repo_slug)"
+
+stamp_app_info_plist() {
+    local src_plist="$1"
+    local dst_plist="$2"
+    python3 - "${src_plist}" "${dst_plist}" "${APP_VERSION}" "${APP_BUILD}" "${RESOLVED_GITHUB_REPO}" << 'PLISTEOF'
+import plistlib
+import sys
+
+src_path, dst_path, version_str, build_str, gh_repo = sys.argv[1:6]
+with open(src_path, "rb") as f:
+    info = plistlib.load(f)
+
+defaults = {
+    "CFBundleDevelopmentRegion": "en",
+    "CFBundleExecutable": "FineTune",
+    "CFBundleIconFile": "AppIcon",
+    "CFBundleInfoDictionaryVersion": "6.0",
+    "CFBundlePackageType": "APPL",
+    "LSApplicationCategoryType": "public.app-category.utilities",
+    "LSMinimumSystemVersion": "15.4",
+    "NSHighResolutionCapable": True,
+}
+for k, v in defaults.items():
+    info.setdefault(k, v)
+
+# Enforce FineTune Dual Engine identity & OTA metadata
+info["CFBundleName"] = "FineTune Dual Engine"
+info["CFBundleDisplayName"] = "FineTune Dual Engine"
+info["CFBundleIdentifier"] = "com.finetuneapp.FineTuneDualEngine"
+info["CFBundleShortVersionString"] = version_str
+info["CFBundleVersion"] = build_str
+info["FTGitHubRepo"] = gh_repo
+
+with open(dst_path, "wb") as f:
+    plistlib.dump(info, f)
+PLISTEOF
+}
+
+sign_app_bundle() {
+    local target_app="$1"
+    if [[ "${CODESIGN_IDENTITY}" == "-" ]]; then
+        if [[ -d "${target_app}/Contents/Frameworks/Sparkle.framework" ]]; then
+            codesign --force --deep --sign - "${target_app}/Contents/Frameworks/Sparkle.framework"
+        fi
+        codesign --force --deep --sign - "${target_app}"
+    else
+        echo "[App Build] Signing with certificate identity: ${CODESIGN_IDENTITY}"
+        if [[ -d "${target_app}/Contents/Frameworks/Sparkle.framework" ]]; then
+            codesign --force --deep --options runtime --timestamp --sign "${CODESIGN_IDENTITY}" "${target_app}/Contents/Frameworks/Sparkle.framework"
+        fi
+        if [[ -d "${target_app}/Contents/Resources/HALSupport/FineTuneHAL.driver" ]]; then
+            codesign --force --options runtime --timestamp --sign "${CODESIGN_IDENTITY}" "${target_app}/Contents/Resources/HALSupport/FineTuneHAL.driver"
+        fi
+        if [[ -f "${target_app}/Contents/Resources/HALSupport/finetune-audio-ctl" ]]; then
+            codesign --force --options runtime --timestamp --sign "${CODESIGN_IDENTITY}" "${target_app}/Contents/Resources/HALSupport/finetune-audio-ctl"
+        fi
+        codesign --force --options runtime --timestamp \
+            --entitlements "${ROOT_DIR}/FineTune/FineTune.entitlements" \
+            --sign "${CODESIGN_IDENTITY}" "${target_app}"
+    fi
+}
 
 mkdir -p "${BUILD_DIR}"
+rm -rf "${LEGACY_OUT_APP}"
 
 if [[ ! -d "${HAL_STAGE_DIR}/FineTuneHAL.driver" ]]; then
     "${SCRIPT_DIR}/build_hal_components.sh" "${HAL_STAGE_DIR}"
@@ -56,12 +144,14 @@ detect_xcode_developer_dir() {
 
 if XCODE_DEV_DIR="$(detect_xcode_developer_dir)"; then
     echo "[App Build] Found Xcode at: ${XCODE_DEV_DIR}"
-    echo "[App Build] Building FineTune.app via xcodebuild (Release)..."
+    echo "[App Build] Building FineTune Dual Engine.app v${APP_VERSION} (${APP_BUILD}) via xcodebuild (OTA=${RESOLVED_GITHUB_REPO})..."
     DEVELOPER_DIR="${XCODE_DEV_DIR}" xcodebuild \
         -project "${ROOT_DIR}/FineTune.xcodeproj" \
         -scheme FineTune \
         -configuration Release \
         -derivedDataPath "${DERIVED_DATA}" \
+        MARKETING_VERSION="${APP_VERSION}" \
+        CURRENT_PROJECT_VERSION="${APP_BUILD}" \
         CODE_SIGN_STYLE=Automatic \
         CODE_SIGN_IDENTITY="-" \
         DEVELOPMENT_TEAM="" \
@@ -73,9 +163,10 @@ if XCODE_DEV_DIR="$(detect_xcode_developer_dir)"; then
     cp -a "${DERIVED_DATA}/Build/Products/Release/FineTune.app" "${OUT_APP}"
     mkdir -p "${OUT_APP}/Contents/Resources/HALSupport"
     cp -a "${HAL_STAGE_DIR}/." "${OUT_APP}/Contents/Resources/HALSupport/"
-    codesign --force --deep --sign - "${OUT_APP}"
+    stamp_app_info_plist "${OUT_APP}/Contents/Info.plist" "${OUT_APP}/Contents/Info.plist"
+    sign_app_bundle "${OUT_APP}"
     echo ""
-    echo "[App Build] Built Dual-Engine FineTune.app -> ${OUT_APP}"
+    echo "[App Build] Built FineTune Dual Engine.app -> ${OUT_APP}"
     exit 0
 fi
 
@@ -107,7 +198,7 @@ if [[ -z "${SDKROOT:-}" && ! -e "${CLT_PLUGINS_DIR}/libSwiftUIMacros.dylib" ]]; 
 fi
 
 EFFECTIVE_SDK="${SDKROOT:-$(xcrun --show-sdk-path 2>/dev/null || echo default)}"
-echo "[App Build] Building FineTune.app natively via Command Line Tools (SwiftPM Release, SDK=${EFFECTIVE_SDK})..."
+echo "[App Build] Building FineTune Dual Engine.app v${APP_VERSION} (${APP_BUILD}) natively via Command Line Tools (SDK=${EFFECTIVE_SDK}, OTA=${RESOLVED_GITHUB_REPO})..."
 
 CLT_PKG_DIR="${BUILD_DIR}/clt_spm"
 mkdir -p "${CLT_PKG_DIR}"
@@ -135,7 +226,6 @@ import re
 import sys
 from pathlib import Path
 
-# Matches line-anchored attributes (e.g. `@available(macOS 14, *)`, `@MainActor`) directly attached to `#Preview`
 ATTACHED_ATTR_RE = re.compile(
     r'(?:(?:^|(?<=\n))[ \t]*@[A-Za-z_][A-Za-z0-9_]*(?:\([^()\n]*\))?[ \t]*(?:\r?\n)?)+[ \t]*$'
 )
@@ -326,7 +416,6 @@ ${SWIFT_SETTINGS_JOINED}
 PKGEOF
 
 # 5. Resolve SwiftPM dependencies & strip Xcode-only `#Preview` blocks from checkouts
-#    (e.g. KeyboardShortcuts/Sources/KeyboardShortcuts/Recorder.swift) when libPreviewsMacros.dylib is absent
 if [[ ! -d "${CLT_PKG_DIR}/.build/checkouts/KeyboardShortcuts" || ! -d "${CLT_PKG_DIR}/.build/checkouts/FluidMenuBarExtra" ]]; then
     swift package resolve --package-path "${CLT_PKG_DIR}"
 fi
@@ -339,7 +428,7 @@ fi
 swift build -c release --package-path "${CLT_PKG_DIR}"
 BIN_DIR="$(swift build -c release --package-path "${CLT_PKG_DIR}" --show-bin-path)"
 
-# 7. Assemble FineTune.app bundle
+# 7. Assemble "FineTune Dual Engine.app" bundle
 rm -rf "${OUT_APP}"
 mkdir -p "${OUT_APP}/Contents/MacOS"
 mkdir -p "${OUT_APP}/Contents/Frameworks"
@@ -396,41 +485,11 @@ cp "${ROOT_DIR}/FineTune/Assets.xcassets/MenuBarIcon.imageset/MenuBarIcon.pdf" "
 # Copy Zero-Dot HAL driver & installer resources
 cp -a "${HAL_STAGE_DIR}/." "${OUT_APP}/Contents/Resources/HALSupport/"
 
-# Generate complete Contents/Info.plist merging FineTune/Info.plist + bundle metadata
-python3 - "${ROOT_DIR}/FineTune/Info.plist" "${OUT_APP}/Contents/Info.plist" << 'PLISTEOF'
-import plistlib
-import sys
+# Generate complete Contents/Info.plist merging FineTune/Info.plist + FineTune Dual Engine metadata
+stamp_app_info_plist "${ROOT_DIR}/FineTune/Info.plist" "${OUT_APP}/Contents/Info.plist"
 
-with open(sys.argv[1], "rb") as f:
-    info = plistlib.load(f)
-
-defaults = {
-    "CFBundleDevelopmentRegion": "en",
-    "CFBundleExecutable": "FineTune",
-    "CFBundleIconFile": "AppIcon",
-    "CFBundleIdentifier": "com.finetuneapp.FineTune",
-    "CFBundleInfoDictionaryVersion": "6.0",
-    "CFBundleName": "FineTune",
-    "CFBundleDisplayName": "FineTune",
-    "CFBundlePackageType": "APPL",
-    "CFBundleShortVersionString": "1.9.7",
-    "CFBundleVersion": "7",
-    "LSApplicationCategoryType": "public.app-category.utilities",
-    "LSMinimumSystemVersion": "15.4",
-    "NSHighResolutionCapable": True,
-}
-for k, v in defaults.items():
-    info.setdefault(k, v)
-
-with open(sys.argv[2], "wb") as f:
-    plistlib.dump(info, f)
-PLISTEOF
-
-# Ad-hoc sign nested frameworks/binaries and the outer .app bundle
-if [[ -d "${OUT_APP}/Contents/Frameworks/Sparkle.framework" ]]; then
-    codesign --force --deep --sign - "${OUT_APP}/Contents/Frameworks/Sparkle.framework"
-fi
-codesign --force --deep --sign - "${OUT_APP}"
+# Sign nested frameworks/binaries and the outer .app bundle
+sign_app_bundle "${OUT_APP}"
 
 echo ""
-echo "[App Build] Built Dual-Engine FineTune.app (Command Line Tools) -> ${OUT_APP}"
+echo "[App Build] Built FineTune Dual Engine.app (Command Line Tools) -> ${OUT_APP}"
