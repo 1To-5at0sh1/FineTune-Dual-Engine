@@ -3,12 +3,12 @@ set -euo pipefail
 
 # publish_to_github.sh
 # One-command helper to connect/push your standalone GitHub repository for FineTune Dual Engine,
-# auto-unshallow if needed, ensure GitHub Actions is enabled, push `main` + `v1.9.9` tag,
+# auto-unshallow if needed, ensure GitHub Actions is enabled, push `main` + `v2.0.0` tag,
 # and explicitly trigger `release.yml` via `gh workflow run` if GitHub didn't auto-queue it on first push.
 #
 # Usage:
-#   ./scripts/publish_to_github.sh                                    # Uses default 1To-5at0sh1/FineTune-Dual-Engine + publishes v1.9.9 release
-#   ./scripts/publish_to_github.sh <owner/repo>                       # Uses custom owner/repo + publishes v1.9.9 release
+#   ./scripts/publish_to_github.sh                                    # Uses default 1To-5at0sh1/FineTune-Dual-Engine + publishes v2.0.0 release
+#   ./scripts/publish_to_github.sh <owner/repo>                       # Uses custom owner/repo + publishes v2.0.0 release
 #   ./scripts/publish_to_github.sh <owner/repo> --no-release-tag      # Pushes main branch only without tagging
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -32,7 +32,7 @@ fi
 
 UPSTREAM_URL="https://github.com/ronitsingh10/FineTune.git"
 ORIGIN_HTTPS="https://github.com/${REPO_SLUG}.git"
-RELEASE_TAG="${RELEASE_TAG:-v1.9.9}"
+RELEASE_TAG="${RELEASE_TAG:-v2.0.0}"
 
 echo "==> Preparing FineTune Dual Engine repository for GitHub (${REPO_SLUG})..."
 

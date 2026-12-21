@@ -26,12 +26,12 @@ struct DeviceInspectorInfoGrid: View {
         switch row {
         case .transport(let value):
             GridRow {
-                labelCell("Transport")
+                labelCell(L10n.tr("Transport", zhHans: "连接类型", zhHant: "連線類型", ja: "接続方式"))
                 valueCell(value)
             }
         case .sampleRate(let display, let isPicker, let options):
             GridRow {
-                labelCell("Sample rate")
+                labelCell(L10n.tr("Sample rate", zhHans: "采样率", zhHant: "取樣率", ja: "サンプルレート"))
                 if isPicker {
                     SampleRatePickerValue(
                         currentDisplay: display,
@@ -46,12 +46,12 @@ struct DeviceInspectorInfoGrid: View {
             }
         case .format(let value):
             GridRow {
-                labelCell("Format")
+                labelCell(L10n.tr("Format", zhHans: "音频格式", zhHant: "音訊格式", ja: "フォーマット"))
                 valueCell(value)
             }
         case .deviceID(let uid):
             GridRow {
-                labelCell("Device ID")
+                labelCell(L10n.tr("Device ID", zhHans: "设备 UID", zhHant: "裝置 UID", ja: "デバイス ID"))
                 DeviceIDValueCell(uid: uid)
                     .gridColumnAlignment(.trailing)
                     .frame(maxWidth: .infinity, alignment: .trailing)
@@ -166,7 +166,7 @@ private struct DeviceIDValueCell: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(copied ? "Copied" : "Copy device ID")
+            .popupTooltip(copied ? "Copied!" : "Copy Device UID", zhHans: copied ? "已复制！" : "复制设备 UID", zhHant: copied ? "已複製！" : "複製裝置 UID", ja: copied ? "コピーしました" : "デバイス ID をコピー")
             .accessibilityLabel(copied ? "Device ID copied" : "Copy device ID")
         }
         .accessibilityElement(children: .contain)

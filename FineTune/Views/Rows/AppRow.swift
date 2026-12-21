@@ -121,7 +121,7 @@ struct AppRow: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Open \(app.name)")
-                .popupTooltip("切换到 \(app.name)", "Switch to \(app.name)")
+                .popupTooltip("Switch to \(app.name)", zhHans: "切换到 \(app.name)", zhHant: "切換至 \(app.name)", ja: "\(app.name) を前面に表示")
                 .onHover { hovering in
                     isIconHovered = hovering
                     if hovering {

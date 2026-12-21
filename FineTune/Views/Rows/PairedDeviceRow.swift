@@ -44,7 +44,7 @@ struct PairedDeviceRow: View {
                         minHeight: DesignTokens.Dimensions.minTouchTarget
                     )
             } else {
-                Button("Connect") {
+                Button(L10n.tr("Connect", zhHans: "连接", zhHant: "連線", ja: "接続")) {
                     onConnect()
                 }
                 .buttonStyle(.plain)
@@ -60,7 +60,7 @@ struct PairedDeviceRow: View {
                     RoundedRectangle(cornerRadius: DesignTokens.Dimensions.buttonRadius)
                         .strokeBorder(DesignTokens.Colors.glassRowBorder, lineWidth: 0.5)
                 )
-                .popupTooltip("连接此蓝牙设备", "Connect Bluetooth Device")
+                .popupTooltip("Connect Bluetooth Device", zhHans: "连接此蓝牙设备", zhHant: "連線此藍牙裝置", ja: "この Bluetooth デバイスに接続")
             }
         }
         .frame(height: DesignTokens.Dimensions.rowContentHeight)

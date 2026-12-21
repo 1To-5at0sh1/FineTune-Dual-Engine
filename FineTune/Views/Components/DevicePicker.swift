@@ -85,18 +85,18 @@ struct DevicePicker: View {
             if count == 1 {
                 return validMultiSelections[0].name
             }
-            return "\(count) devices"
+            return L10n.tr("\(count) devices", zhHans: "\(count) 台设备", zhHant: "\(count) 台裝置", ja: "\(count) 台のデバイス")
         }
     }
 
     /// Text for single-mode display (also used as fallback for empty multi-mode)
     private var singleModeText: String {
         if isFollowingDefault {
-            return "System Audio"
+            return L10n.tr("System Audio", zhHans: "跟随系统默认", zhHant: "跟隨系統預設", ja: "システムデフォルト")
         } else if let device = devices.first(where: { $0.uid == selectedDeviceUID }) {
             return device.name
         }
-        return "Select"
+        return L10n.tr("Select", zhHans: "选择设备", zhHant: "選擇裝置", ja: "選択")
     }
 
     @ViewBuilder
@@ -274,7 +274,12 @@ struct DevicePicker: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .popupTooltip("切换此应用输出设备（\(triggerText)）", "Output Device: \(triggerText)")
+        .popupTooltip(
+            "Output Device: \(triggerText)",
+            zhHans: "切换此应用输出设备（当前：\(triggerText)）",
+            zhHant: "切換此應用輸出裝置（目前：\(triggerText)）",
+            ja: "出力先を切替（現在: \(triggerText)）"
+        )
         .onHover { isButtonHovered = $0 }
         .animation(DesignTokens.Animation.hover, value: isButtonHovered)
     }
@@ -511,13 +516,13 @@ private struct DevicePickerRow: View {
         switch item {
         case .systemAudio:
             VStack(alignment: .leading, spacing: 1) {
-                Text("System Audio")
+                Text(L10n.tr("System Audio", zhHans: "跟随系统默认", zhHant: "跟隨系統預設", ja: "システムデフォルト"))
                 if isDisabled {
-                    Text("Not available in multi mode")
+                    Text(L10n.tr("Not available in multi mode", zhHans: "多设备模式下不可用", zhHant: "多裝置模式下不可用", ja: "複数出力モードでは選択不可"))
                         .font(DesignTokens.Typography.caption)
                         .foregroundStyle(DesignTokens.Colors.textQuaternary)
                 } else {
-                    Text("Follows macOS default")
+                    Text(L10n.tr("Follows macOS default", zhHans: "自动跟随当前默认输出设备", zhHant: "自動跟隨目前預設輸出裝置", ja: "デフォルト出力に自動追従"))
                         .font(DesignTokens.Typography.caption)
                         .foregroundStyle(DesignTokens.Colors.textTertiary)
                 }

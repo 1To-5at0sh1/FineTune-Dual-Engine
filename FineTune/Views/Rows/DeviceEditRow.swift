@@ -59,7 +59,7 @@ struct DeviceEditRow<ExpandedContent: View>: View {
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(DesignTokens.Colors.textTertiary)
                 .frame(width: 16)
-                .popupTooltip("拖动调整优先级", "Drag to Reorder")
+                .popupTooltip("Drag to Reorder", zhHans: "拖动调整优先级", zhHant: "拖動調整優先順序", ja: "ドラッグして並び替え")
 
             EditablePriority(
                 index: priorityIndex,
@@ -76,7 +76,7 @@ struct DeviceEditRow<ExpandedContent: View>: View {
                     .help(device.uid)
 
                 if isDefault {
-                    Text("DEFAULT")
+                    Text(L10n.tr("DEFAULT", zhHans: "默认", zhHant: "預設", ja: "デフォルト"))
                         .font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                         .padding(.horizontal, 6)
@@ -130,7 +130,7 @@ struct DeviceEditRow<ExpandedContent: View>: View {
         .buttonStyle(.plain)
         .onHover { isIconHovered = $0 }
         .animation(DesignTokens.Animation.hover, value: isIconHovered)
-        .popupTooltip("更换设备图标", "Change Device Icon")
+        .popupTooltip("Change Device Icon", zhHans: "更换设备图标", zhHant: "更換裝置圖示", ja: "アイコンを変更")
         .accessibilityLabel("Change icon")
         .popover(isPresented: $showingIconPicker, arrowEdge: .bottom) {
             DeviceIconPicker(
@@ -165,8 +165,10 @@ struct DeviceEditRow<ExpandedContent: View>: View {
         .buttonStyle(.plain)
         .disabled(isDefault)
         .popupTooltip(
-            isDefault ? "默认设备不可隐藏" : (isHidden ? "在列表中显示" : "从列表中隐藏"),
-            isDefault ? "Default Device Always Shown" : (isHidden ? "Show Device" : "Hide Device")
+            isDefault ? "Default Device Always Shown" : (isHidden ? "Show Device" : "Hide Device"),
+            zhHans: isDefault ? "默认设备不可隐藏" : (isHidden ? "在列表中显示" : "从列表中隐藏"),
+            zhHant: isDefault ? "預設裝置不可隱藏" : (isHidden ? "在列表中顯示" : "從列表中隱藏"),
+            ja: isDefault ? "デフォルトデバイスは非表示にできません" : (isHidden ? "一覧に表示" : "一覧から隠す")
         )
         .accessibilityLabel(isHidden ? "Show in main view" : "Hide from main view")
     }
@@ -195,7 +197,12 @@ struct DeviceEditRow<ExpandedContent: View>: View {
         }
         .buttonStyle(.plain)
         .onHover { isInfoButtonHovered = $0 }
-        .popupTooltip(isExpanded ? "关闭设备详情" : "查看采样率与设备详情", isExpanded ? "Close Device Info" : "Device Info & Sample Rate")
+        .popupTooltip(
+            isExpanded ? "Close Device Info" : "Device Info & Sample Rate",
+            zhHans: isExpanded ? "关闭设备详情" : "查看采样率与设备详情",
+            zhHant: isExpanded ? "關閉裝置詳情" : "查看取樣率與裝置詳情",
+            ja: isExpanded ? "詳細を閉じる" : "サンプルレートと詳細情報"
+        )
         .accessibilityLabel(isExpanded ? "Close device inspector" : "Open device inspector")
         .animation(.spring(response: 0.3, dampingFraction: 0.75), value: isExpanded)
         .animation(DesignTokens.Animation.hover, value: isInfoButtonHovered)
@@ -270,7 +277,11 @@ private struct EditablePriority: View {
         .frame(width: 16, alignment: .center)
         .contentShape(Rectangle())
         .onTapGesture { if !isEditing { startEditing() } }
-        .popupTooltip(isEditing ? "" : FTTooltip.text("点击输入优先级序号", "Click to Edit Priority"))
+        .popupTooltip(
+            isEditing
+                ? ""
+                : L10n.tr("Click to Edit Priority", zhHans: "点击输入优先级序号", zhHant: "點擊輸入優先順序序號", ja: "クリックして優先順位を入力")
+        )
         .accessibilityAddTraits(.isButton)
         .accessibilityLabel("Edit priority position")
         .onHover { hovering in

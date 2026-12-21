@@ -28,7 +28,12 @@ struct SettingsRootView: View {
                     deviceVolumeMonitor.setSystemFollowDefault()
                 }
             )
-            .tabItem { Label("General", systemImage: "gearshape") }
+            .tabItem {
+                Label(
+                    L10n.tr("General", zhHans: "通用", zhHant: "一般", ja: "一般"),
+                    systemImage: "gearshape"
+                )
+            }
             .tag(Section.general)
 
             AudioTab(
@@ -36,7 +41,12 @@ struct SettingsRootView: View {
                 audioEngine: audioEngine,
                 deviceVolumeMonitor: deviceVolumeMonitor
             )
-            .tabItem { Label("Audio", systemImage: "speaker.wave.2") }
+            .tabItem {
+                Label(
+                    L10n.tr("Audio", zhHans: "音频", zhHant: "音訊", ja: "オーディオ"),
+                    systemImage: "speaker.wave.2"
+                )
+            }
             .tag(Section.audio)
 
             ShortcutsTab(
@@ -46,21 +56,45 @@ struct SettingsRootView: View {
                 mediaKeyMonitor: mediaKeyMonitor,
                 shortcutsRegistry: shortcutsRegistry
             )
-            .tabItem { Label("Shortcuts", systemImage: "command") }
+            .tabItem {
+                Label(
+                    L10n.tr("Shortcuts", zhHans: "快捷键", zhHant: "快捷鍵", ja: "ショートカット"),
+                    systemImage: "command"
+                )
+            }
             .tag(Section.shortcuts)
 
             UpdatesTab(updateManager: updateManager)
-                .tabItem { Label("Updates", systemImage: "arrow.triangle.2.circlepath") }
+                .tabItem {
+                    Label(
+                        L10n.tr("Updates", zhHans: "更新", zhHant: "更新", ja: "アップデート"),
+                        systemImage: "arrow.triangle.2.circlepath"
+                    )
+                }
                 .tag(Section.updates)
 
             AboutTab(updateManager: updateManager)
-                .tabItem { Label("About", systemImage: "info.circle") }
+                .tabItem {
+                    Label(
+                        L10n.tr("About", zhHans: "关于", zhHant: "關於", ja: "情報"),
+                        systemImage: "info.circle"
+                    )
+                }
                 .tag(Section.about)
         }
-        .frame(width: 720, height: 560)
+        .frame(width: 720, height: 580)
         .preferredColorScheme(settings.appSettings.appearance.swiftUIColorScheme)
         .background(WindowAppearanceBridge(appearance: settings.appSettings.appearance.nsAppearance))
-        .background(WindowTitleBridge(title: "FineTune Dual Engine Settings"))
+        .background(
+            WindowTitleBridge(
+                title: L10n.tr(
+                    "FineTune Dual Engine Settings",
+                    zhHans: "FineTune Dual Engine 设置",
+                    zhHant: "FineTune Dual Engine 設定",
+                    ja: "FineTune Dual Engine 設定"
+                )
+            )
+        )
         .onReceive(NotificationCenter.default.publisher(for: .fineTuneOpenSettingsSection)) { note in
             if let raw = note.object as? String, let target = Section(rawValue: raw) {
                 selection = target

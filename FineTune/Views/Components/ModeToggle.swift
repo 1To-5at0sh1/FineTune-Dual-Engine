@@ -43,7 +43,7 @@ struct ModeToggle: View {
                     .font(.system(size: 10))
                     .foregroundStyle(isSelected ? DesignTokens.Colors.accentPrimary : DesignTokens.Colors.textTertiary)
 
-                Text(label)
+                Text(optionMode == .single ? L10n.tr("Single", zhHans: "单设备", zhHant: "單裝置", ja: "単一") : L10n.tr("Multi", zhHans: "多设备", zhHant: "多裝置", ja: "複数"))
                     .font(.system(size: 11, weight: isSelected ? .medium : .regular))
                     .foregroundStyle(isSelected ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary)
             }
@@ -58,8 +58,10 @@ struct ModeToggle: View {
         }
         .buttonStyle(.plain)
         .popupTooltip(
-            optionMode == .single ? "单设备独立输出" : "多设备同时输出",
-            optionMode == .single ? "Single Output Device" : "Multiple Output Devices"
+            optionMode == .single ? "Single Output Device" : "Multiple Output Devices",
+            zhHans: optionMode == .single ? "单设备独立输出" : "多设备同时同步输出",
+            zhHant: optionMode == .single ? "單裝置獨立輸出" : "多裝置同時同步輸出",
+            ja: optionMode == .single ? "単一デバイスに出力" : "複数デバイスに同時出力"
         )
         .whenHovered { hovering in
             withAnimation(DesignTokens.Animation.hover) {

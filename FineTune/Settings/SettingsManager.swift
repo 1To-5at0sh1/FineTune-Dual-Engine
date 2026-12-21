@@ -54,7 +54,8 @@ nonisolated struct AppSettings: Codable, Equatable {
     // its UserDefaults; settings.json is the source of truth.
     var customShortcuts: [String: ShortcutCodable] = [:]
 
-    // Appearance
+    // Language & Appearance
+    var language: AppLanguage = .system             // Follow system language, or explicit language
     var appearance: AppearancePreference = .system  // Follow system appearance, or lock light/dark
 
     // Popup
@@ -82,6 +83,7 @@ nonisolated struct AppSettings: Codable, Equatable {
         mediaKeyControlEnabled = try c.decodeIfPresent(Bool.self, forKey: .mediaKeyControlEnabled) ?? true
         volumeHotkeyStep = try c.decodeIfPresent(VolumeHotkeyStep.self, forKey: .volumeHotkeyStep) ?? .normal
         customShortcuts = try c.decodeIfPresent([String: ShortcutCodable].self, forKey: .customShortcuts) ?? [:]
+        language = try c.decodeIfPresent(AppLanguage.self, forKey: .language) ?? .system
         appearance = try c.decodeIfPresent(AppearancePreference.self, forKey: .appearance) ?? .system
         popupSize = try c.decodeIfPresent(MenuBarPopupSize.self, forKey: .popupSize) ?? .comfortable
     }
@@ -202,6 +204,7 @@ final class SettingsManager {
         self.settingsURL = baseDir.appendingPathComponent("settings.json")
         self.settings = Settings()
         loadFromDisk()
+        LocalizationStore.shared.selectedLanguage = self.settings.appSettings.language
     }
 
     func getVolume(for identifier: String) -> Float? {
@@ -810,6 +813,9 @@ final class SettingsManager {
         if newSettings.launchAtLogin != settings.appSettings.launchAtLogin {
             setLaunchAtLogin(newSettings.launchAtLogin)
         }
+        if newSettings.language != settings.appSettings.language {
+            LocalizationStore.shared.selectedLanguage = newSettings.language
+        }
         settings.appSettings = newSettings
         scheduleSave()
     }
@@ -847,6 +853,7 @@ final class SettingsManager {
         settings.ignoredApps.removeAll()
         settings.ignoredAppInfo.removeAll()
         settings.appSettings = AppSettings()
+        LocalizationStore.shared.selectedLanguage = settings.appSettings.language
         settings.systemSoundsFollowsDefault = true
         settings.lockedInputDeviceUID = nil
         settings.preferredInputDeviceUID = nil

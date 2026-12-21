@@ -66,8 +66,10 @@ struct EQPanelView: View {
                         .foregroundStyle(.primary)
                 }
                 .popupTooltip(
-                    settings.isEnabled ? "关闭均衡器" : "开启均衡器",
-                    settings.isEnabled ? "Disable Equalizer" : "Enable Equalizer"
+                    settings.isEnabled ? "Disable Equalizer" : "Enable Equalizer",
+                    zhHans: settings.isEnabled ? "关闭均衡器" : "开启均衡器",
+                    zhHant: settings.isEnabled ? "關閉等化器" : "開啟等化器",
+                    ja: settings.isEnabled ? "イコライザーをオフ" : "イコライザーをオン"
                 )
 
                 if isRenaming {
@@ -90,7 +92,7 @@ struct EQPanelView: View {
 
                 // Preset picker on right (always visible)
                 HStack(spacing: DesignTokens.Spacing.sm) {
-                    Text("Preset")
+                    Text(L10n.tr("Preset", zhHans: "预设", zhHant: "預設", ja: "プリセット"))
                         .font(DesignTokens.Typography.pickerText)
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
 
@@ -102,7 +104,7 @@ struct EQPanelView: View {
                         onDeleteUserPreset: onDeleteUserPreset,
                         onRenameUserPreset: onRenameUserPreset
                     )
-                    .popupTooltip("选择均衡器预设", "Choose EQ Preset")
+                    .popupTooltip("Choose EQ Preset", zhHans: "选择均衡器预设", zhHant: "選擇等化器預設", ja: "EQ プリセットを選択")
                 }
             }
             .zIndex(1)  // Ensure dropdown renders above sliders
@@ -156,7 +158,7 @@ struct EQPanelView: View {
                 .foregroundStyle(DesignTokens.Colors.interactiveDefault)
         }
         .buttonStyle(.plain)
-        .popupTooltip("保存当前曲线为预设", "Save Custom Preset")
+        .popupTooltip("Save Custom Preset", zhHans: "保存当前曲线为预设", zhHant: "儲存目前曲線為預設", ja: "カスタムプリセットとして保存")
         .accessibilityLabel("Save current EQ curve as a new preset")
     }
 
@@ -164,7 +166,7 @@ struct EQPanelView: View {
 
     private var savePresetField: some View {
         HStack(spacing: DesignTokens.Spacing.xs) {
-            TextField("Preset name", text: $savePresetName)
+            TextField(L10n.tr("Preset name", zhHans: "输入预设名称", zhHant: "輸入預設名稱", ja: "プリセット名"), text: $savePresetName)
                 .textFieldStyle(.plain)
                 .font(.system(size: 11, weight: .medium))
                 .focused($isSaveFieldFocused)
@@ -184,7 +186,7 @@ struct EQPanelView: View {
             }
             .buttonStyle(.plain)
             .disabled(savePresetName.trimmingCharacters(in: .whitespaces).isEmpty)
-            .popupTooltip("确认保存", "Save Preset")
+            .popupTooltip("Save Preset", zhHans: "确认保存", zhHant: "確認儲存", ja: "保存")
             .accessibilityLabel("Confirm save preset")
 
             Button {
@@ -195,7 +197,7 @@ struct EQPanelView: View {
                     .foregroundStyle(DesignTokens.Colors.textTertiary)
             }
             .buttonStyle(.plain)
-            .popupTooltip("取消", "Cancel")
+            .popupTooltip("Cancel", zhHans: "取消", zhHant: "取消", ja: "キャンセル")
             .accessibilityLabel("Cancel saving preset")
         }
         .padding(.horizontal, DesignTokens.Spacing.sm)
@@ -247,7 +249,7 @@ struct EQPanelView: View {
                 .foregroundStyle(DesignTokens.Colors.interactiveDefault)
         }
         .buttonStyle(.plain)
-        .popupTooltip("重命名预设", "Rename Preset")
+        .popupTooltip("Rename Preset", zhHans: "重命名预设", zhHant: "重新命名預設", ja: "プリセット名を変更")
         .accessibilityLabel("Rename current preset")
     }
 
@@ -255,7 +257,7 @@ struct EQPanelView: View {
 
     private var renamePresetField: some View {
         HStack(spacing: DesignTokens.Spacing.xs) {
-            TextField("Preset name", text: $renamePresetName)
+            TextField(L10n.tr("Preset name", zhHans: "输入预设名称", zhHant: "輸入預設名稱", ja: "プリセット名"), text: $renamePresetName)
                 .textFieldStyle(.plain)
                 .font(.system(size: 11, weight: .medium))
                 .focused($isRenameFieldFocused)
@@ -275,7 +277,7 @@ struct EQPanelView: View {
             }
             .buttonStyle(.plain)
             .disabled(renamePresetName.trimmingCharacters(in: .whitespaces).isEmpty)
-            .popupTooltip("确认修改", "Confirm Rename")
+            .popupTooltip("Confirm Rename", zhHans: "确认修改", zhHant: "確認修改", ja: "確定")
             .accessibilityLabel("Confirm rename preset")
 
             Button {
@@ -286,7 +288,7 @@ struct EQPanelView: View {
                     .foregroundStyle(DesignTokens.Colors.textTertiary)
             }
             .buttonStyle(.plain)
-            .popupTooltip("取消", "Cancel")
+            .popupTooltip("Cancel", zhHans: "取消", zhHant: "取消", ja: "キャンセル")
             .accessibilityLabel("Cancel renaming preset")
         }
         .padding(.horizontal, DesignTokens.Spacing.sm)

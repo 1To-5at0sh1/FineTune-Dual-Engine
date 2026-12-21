@@ -88,8 +88,10 @@ struct InputDeviceRow: View {
         HStack(spacing: DesignTokens.Spacing.sm) {
             DeviceBadge(icon: displayIcon, isSelected: isDefault, fallbackSymbol: "mic")
                 .popupTooltip(
-                    isDefault ? "当前默认麦克风" : "点击设为默认麦克风",
-                    isDefault ? "Default Input Device" : "Set as Default Input"
+                    isDefault ? "Default Input Device" : "Set as Default Input",
+                    zhHans: isDefault ? "当前默认麦克风" : "点击设为默认麦克风",
+                    zhHant: isDefault ? "目前預設麥克風" : "點擊設為預設麥克風",
+                    ja: isDefault ? "現在のデフォルトマイク" : "クリックしてデフォルト入力に設定"
                 )
 
             // Device name

@@ -20,8 +20,8 @@ struct MuteButton: View {
             mutedIcon: "speaker.slash.fill",
             unmutedIcon: VolumeBucket.bucket(for: Float(levelFraction)).symbolName,
             layoutReferenceIcon: "speaker.wave.3.fill",
-            mutedHelp: FTTooltip.text("取消静音", "Unmute"),
-            unmutedHelp: FTTooltip.text("静音", "Mute"),
+            mutedHelp: L10n.tr("Unmute", zhHans: "取消静音", zhHant: "取消靜音", ja: "ミュート解除"),
+            unmutedHelp: L10n.tr("Mute", zhHans: "静音", zhHant: "靜音", ja: "ミュート"),
             action: action
         )
     }
@@ -39,8 +39,8 @@ struct InputMuteButton: View {
             mutedIcon: "mic.slash.fill",
             unmutedIcon: "mic.fill",
             layoutReferenceIcon: nil,
-            mutedHelp: FTTooltip.text("取消麦克风静音", "Unmute Microphone"),
-            unmutedHelp: FTTooltip.text("麦克风静音", "Mute Microphone"),
+            mutedHelp: L10n.tr("Unmute Microphone", zhHans: "取消麦克风静音", zhHant: "取消麥克風靜音", ja: "マイクのミュート解除"),
+            unmutedHelp: L10n.tr("Mute Microphone", zhHans: "麦克风静音", zhHant: "麥克風靜音", ja: "マイクをミュート"),
             action: action
         )
     }

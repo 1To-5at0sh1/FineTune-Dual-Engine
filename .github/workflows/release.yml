@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release tag to publish (e.g. v1.9.9)'
+        description: 'Release tag to publish (e.g. v2.0.0)'
         required: true
-        default: 'v1.9.9'
+        default: 'v2.0.0'
 
 permissions:
   contents: write
@@ -82,7 +82,8 @@ jobs:
           FT_GITHUB_REPO: ${{ github.repository }}
         run: |
           chmod +x scripts/*.sh
-          sed -i '' "s/<string>1\.9\.[0-9]*<\/string>/<string>${APP_VERSION}<\/string>/g" Driver/Info.plist || true
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${APP_VERSION}" Driver/Info.plist || true
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${APP_BUILD}" Driver/Info.plist || true
           ./scripts/build_hal_components.sh build/HALSupport
           ./scripts/build_app.sh
 

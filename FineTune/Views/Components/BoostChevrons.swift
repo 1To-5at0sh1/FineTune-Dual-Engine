@@ -47,7 +47,12 @@ struct BoostChevrons: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .popupTooltip("音量放大：\(level.label)（点击切换）", "Volume Boost: \(level.label) (Click to Cycle)")
+        .popupTooltip(
+            "Volume Boost: \(level.label) (Click to Cycle)",
+            zhHans: "音量放大：\(level.label)（点击切换）",
+            zhHant: "音量放大：\(level.label)（點擊切換）",
+            ja: "音量ブースト: \(level.label)（クリックで切替）"
+        )
         .accessibilityLabel("Volume boost \(level.label)")
         .animation(.snappy(duration: 0.2), value: level)
         .animation(DesignTokens.Animation.hover, value: isHovered)

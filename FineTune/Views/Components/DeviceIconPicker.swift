@@ -28,7 +28,7 @@ struct DeviceIconPicker: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.sm) {
                     if trimmedQuery.isEmpty {
-                        gridSection(title: "Suggested", symbols: suggestedSymbols, highlighted: highlighted)
+                        gridSection(title: L10n.tr("Suggested", zhHans: "推荐图标", zhHant: "推薦圖示", ja: "おすすめ"), symbols: suggestedSymbols, highlighted: highlighted)
                         ForEach(DeviceIconCatalog.categories) { category in
                             gridSection(title: category.name, symbols: category.entries.map(\.symbol), highlighted: highlighted)
                         }
@@ -40,7 +40,7 @@ struct DeviceIconPicker: View {
             .frame(height: 300)
             .scrollIndicators(.never)
 
-            Button("Restore Default") {
+            Button(L10n.tr("Restore Default", zhHans: "恢复默认图标", zhHant: "恢復預設圖示", ja: "デフォルトに戻す")) {
                 onSelect(nil)
             }
             .controlSize(.small)
@@ -70,7 +70,7 @@ struct DeviceIconPicker: View {
     private func searchResults(highlighted: String?) -> some View {
         let hits = DeviceIconCatalog.matching(trimmedQuery).map(\.symbol)
         if hits.isEmpty {
-            Text("No matching icons")
+            Text(L10n.tr("No matching icons", zhHans: "无匹配图标", zhHant: "無相符圖示", ja: "一致するアイコンがありません"))
                 .font(DesignTokens.Typography.caption)
                 .foregroundStyle(DesignTokens.Colors.textTertiary)
                 .frame(maxWidth: .infinity, alignment: .center)
@@ -104,7 +104,7 @@ struct DeviceIconPicker: View {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 11))
                 .foregroundStyle(DesignTokens.Colors.textTertiary)
-            TextField("Search icons", text: $query)
+            TextField(L10n.tr("Search icons", zhHans: "搜索图标…", zhHant: "搜尋圖示…", ja: "アイコンを検索…"), text: $query)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12))
         }

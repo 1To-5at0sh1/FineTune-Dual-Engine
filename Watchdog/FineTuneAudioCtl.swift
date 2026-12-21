@@ -225,7 +225,7 @@ enum FineTuneAudioCtlMain {
             }
         }
 
-        print("=== FineTune Dual Engine HAL Status (v1.9.9) ===")
+        print("=== FineTune Dual Engine HAL Status (v2.0.0) ===")
         let allDevices = WatchdogCoreAudio.listOutputDevices(includeVirtual: true)
         if let virtualDev = allDevices.first(where: { $0.uid == WatchdogCoreAudio.virtualDeviceUID }) {
             print("Zero-Dot Driver: LOADED (ObjectID \(virtualDev.id), UID: \(virtualDev.uid))")

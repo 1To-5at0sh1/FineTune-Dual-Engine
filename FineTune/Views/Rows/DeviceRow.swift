@@ -147,8 +147,10 @@ struct DeviceRow: View {
             // handles tap-to-set-default.
             DeviceBadge(icon: displayIcon, isSelected: isDefault)
                 .popupTooltip(
-                    isDefault ? "当前默认输出设备" : "点击设为默认输出",
-                    isDefault ? "Default Output Device" : "Set as Default Output"
+                    isDefault ? "Default Output Device" : "Set as Default Output",
+                    zhHans: isDefault ? "当前默认输出设备" : "点击设为默认输出",
+                    zhHant: isDefault ? "目前預設輸出裝置" : "點擊設為預設輸出",
+                    ja: isDefault ? "現在のデフォルト出力" : "クリックしてデフォルト出力に設定"
                 )
 
             // Device name + optional AutoEQ profile subtitle + AutoEQ picker

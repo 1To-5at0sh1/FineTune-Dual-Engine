@@ -189,11 +189,11 @@ struct AutoEQSearchPanel: View {
                 .font(.system(size: 20))
                 .foregroundStyle(DesignTokens.Colors.autoEQEmptyIcon)
 
-            Text("No correction active")
+            Text(L10n.tr("No correction active", zhHans: "未启用耳机调音曲线", zhHant: "未啟用耳機調音曲線", ja: "補正は有効ではありません"))
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(DesignTokens.Colors.textTertiary)
 
-            Text("Search or pick a favorite below")
+            Text(L10n.tr("Search or pick a favorite below", zhHans: "在下方搜索耳机型号或选择收藏", zhHant: "在下方搜尋耳機型號或選擇收藏", ja: "以下からヘッドホンを検索または選択"))
                 .font(.system(size: 9))
                 .foregroundStyle(DesignTokens.Colors.textQuaternary)
         }
@@ -218,7 +218,7 @@ struct AutoEQSearchPanel: View {
         HStack(spacing: DesignTokens.Spacing.sm) {
             ProgressView()
                 .controlSize(.small)
-            Text("Loading profile...")
+            Text(L10n.tr("Loading profile...", zhHans: "正在加载曲线…", zhHant: "正在載入曲線…", ja: "プロファイルを読み込み中…"))
                 .font(.system(size: 11))
                 .foregroundStyle(DesignTokens.Colors.textTertiary)
         }
@@ -306,12 +306,12 @@ struct AutoEQSearchPanel: View {
             // Mini toggle switches
             HStack(spacing: 10) {
                 miniToggle(
-                    label: "Correction",
+                    label: L10n.tr("Correction", zhHans: "启用校正", zhHant: "啟用校正", ja: "補正"),
                     isOn: isCorrectionEnabled
                 ) { onCorrectionToggle?(!isCorrectionEnabled) }
 
                 miniToggle(
-                    label: "Preamp",
+                    label: L10n.tr("Preamp", zhHans: "前置防破音", zhHant: "前置防破音", ja: "プリアンプ"),
                     isOn: preampEnabled
                 ) { onPreampToggle?() }
 
@@ -359,7 +359,7 @@ struct AutoEQSearchPanel: View {
                 .font(.system(size: 12))
                 .foregroundStyle(DesignTokens.Colors.textTertiary)
 
-            TextField("Search headphones...", text: $searchText)
+            TextField(L10n.tr("Search headphones...", zhHans: "搜索耳机型号…", zhHant: "搜尋耳機型號…", ja: "ヘッドホンを検索…"), text: $searchText)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12))
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
@@ -388,7 +388,7 @@ struct AutoEQSearchPanel: View {
             HStack(spacing: DesignTokens.Spacing.sm) {
                 ProgressView()
                     .controlSize(.small)
-                Text("Loading headphone catalog...")
+                Text(L10n.tr("Loading headphone catalog...", zhHans: "正在加载耳机数据库…", zhHant: "正在載入耳機資料庫…", ja: "カタログを読み込み中…"))
                     .font(.system(size: 11))
                     .foregroundStyle(DesignTokens.Colors.textTertiary)
             }
@@ -396,7 +396,7 @@ struct AutoEQSearchPanel: View {
         } else if debouncedQuery.isEmpty {
             let favorites = resolvedFavorites
             if favorites.isEmpty {
-                Text("Type to search headphones")
+                Text(L10n.tr("Type to search headphones", zhHans: "输入耳机品牌或型号开始搜索", zhHant: "輸入耳機品牌或型號開始搜尋", ja: "ヘッドホン名を入力して検索"))
                     .font(.system(size: 11))
                     .foregroundStyle(DesignTokens.Colors.textTertiary)
                     .frame(maxWidth: .infinity, minHeight: listHeight)
@@ -404,7 +404,7 @@ struct AutoEQSearchPanel: View {
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(spacing: 2) {
-                            Text("FAVORITES")
+                            Text(L10n.tr("FAVORITES", zhHans: "已收藏", zhHant: "已收藏", ja: "お気に入り"))
                                 .font(.system(size: 9, weight: .bold))
                                 .foregroundStyle(DesignTokens.Colors.textTertiary)
                                 .tracking(1.0)
@@ -427,7 +427,7 @@ struct AutoEQSearchPanel: View {
                 }
             }
         } else if results.isEmpty {
-            Text("No profiles found")
+            Text(L10n.tr("No profiles found", zhHans: "未找到匹配的耳机型号", zhHant: "找不到相符的耳機型號", ja: "一致するプロファイルがありません"))
                 .font(.system(size: 11))
                 .foregroundStyle(DesignTokens.Colors.textTertiary)
                 .frame(maxWidth: .infinity, minHeight: listHeight)
@@ -487,7 +487,7 @@ struct AutoEQSearchPanel: View {
             HStack {
                 Image(systemName: "square.and.arrow.down")
                     .font(.system(size: 10))
-                Text("Import ParametricEQ.txt...")
+                Text(L10n.tr("Import ParametricEQ.txt...", zhHans: "导入 ParametricEQ.txt 曲线文件…", zhHant: "匯入 ParametricEQ.txt 曲線檔案…", ja: "ParametricEQ.txt を読み込む…"))
                     .font(.system(size: 11))
             }
             .foregroundStyle(DesignTokens.Colors.textSecondary)

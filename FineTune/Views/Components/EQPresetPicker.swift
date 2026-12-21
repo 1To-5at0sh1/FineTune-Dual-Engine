@@ -15,10 +15,10 @@ enum EQPickerSection: Identifiable, Hashable {
         }
     }
 
-    var title: String {
+    var localizedTitle: String {
         switch self {
-        case .myPresets: return "My Presets"
-        case .builtIn(let cat): return cat.rawValue
+        case .myPresets: return L10n.tr("My Presets", zhHans: "我的预设", zhHant: "我的預設", ja: "マイプリセット")
+        case .builtIn(let cat): return L10n.eqCategoryTitle(cat)
         }
     }
 }
@@ -91,14 +91,21 @@ struct EQPresetPicker: View {
         GroupedDropdownMenu(
             sections: sections,
             itemsForSection: { items(for: $0) },
-            sectionTitle: { $0.title },
+            sectionTitle: { $0.localizedTitle },
             selectedItem: selectedItem,
             maxHeight: 320,
             width: 100,
             popoverWidth: 170,
             onSelect: handleSelect
         ) { selected in
-            Text(selected?.name ?? "Custom")
+            Text(
+                selected.map { item in
+                    if let builtIn = item.builtInPreset {
+                        return L10n.eqPresetTitle(builtIn)
+                    }
+                    return item.name
+                } ?? L10n.tr("Custom", zhHans: "自定义", zhHant: "自訂", ja: "カスタム")
+            )
         } itemContent: { item, isSelected in
             if item.isUserPreset {
                 UserPresetItemView(
@@ -121,7 +128,7 @@ private struct BuiltInPresetItemView: View {
 
     var body: some View {
         HStack(spacing: DesignTokens.Spacing.xs) {
-            Text(item.name)
+            Text(item.builtInPreset.map { L10n.eqPresetTitle($0) } ?? item.name)
                 .lineLimit(1)
             Spacer(minLength: DesignTokens.Spacing.xs)
             if isSelected {
@@ -163,7 +170,7 @@ private struct UserPresetItemView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Delete preset \(item.name)")
-                .popupTooltip("删除此预设", "Delete Preset")
+                .popupTooltip("Delete Preset", zhHans: "删除此预设", zhHant: "刪除此預設", ja: "プリセットを削除")
             }
         }
         .whenHovered { isHovered = $0 }

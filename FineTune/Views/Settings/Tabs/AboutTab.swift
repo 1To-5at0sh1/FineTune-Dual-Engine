@@ -35,20 +35,42 @@ struct AboutTab: View {
                         .font(.system(size: 22, weight: .semibold))
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
 
-                    Text("Zero-Dot HAL · Dual Audio Engine")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    Text(
+                        L10n.tr(
+                            "Zero-Dot HAL · Dual Audio Engine",
+                            zhHans: "零隐私圆点 HAL · 双音频引擎架构",
+                            zhHant: "零隱私圓點 HAL · 雙音訊引擎架構",
+                            ja: "ゼロドット HAL · デュアルオーディオエンジン"
+                        )
+                    )
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
                 }
 
-                Text("Version \(versionShort) (\(buildNumber))")
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                Text(
+                    L10n.tr(
+                        "Version \(versionShort) (\(buildNumber))",
+                        zhHans: "版本 \(versionShort) (\(buildNumber))",
+                        zhHant: "版本 \(versionShort) (\(buildNumber))",
+                        ja: "バージョン \(versionShort) (\(buildNumber))"
+                    )
+                )
+                .font(.system(size: 12, design: .monospaced))
+                .foregroundStyle(.secondary)
 
                 if let release = updateManager.availableRelease {
                     Button {
                         NotificationCenter.default.post(name: .fineTuneOpenSettingsSection, object: "updates")
                     } label: {
-                        Label("Update Available (v\(release.version))", systemImage: "arrow.down.circle.fill")
+                        Label(
+                            L10n.tr(
+                                "Update Available (v\(release.version))",
+                                zhHans: "发现新版本 (v\(release.version))",
+                                zhHant: "發現新版本 (v\(release.version))",
+                                ja: "アップデート利用可能 (v\(release.version))"
+                            ),
+                            systemImage: "arrow.down.circle.fill"
+                        )
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
@@ -58,7 +80,14 @@ struct AboutTab: View {
                         NotificationCenter.default.post(name: .fineTuneOpenSettingsSection, object: "updates")
                         updateManager.checkForUpdates()
                     } label: {
-                        Text("Check for Updates…")
+                        Text(
+                            L10n.tr(
+                                "Check for Updates…",
+                                zhHans: "检查更新…",
+                                zhHant: "檢查更新…",
+                                ja: "アップデートを確認…"
+                            )
+                        )
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)

@@ -77,7 +77,12 @@ struct AutoEQPicker: View {
         }
         .buttonStyle(.plain)
         .onHover { isButtonHovered = $0 }
-        .popupTooltip(isExpanded ? "关闭耳机调音面板" : "AutoEQ 耳机调音曲线", isExpanded ? "Close AutoEQ" : "AutoEQ Headphone Profiles")
+        .popupTooltip(
+            isExpanded ? "Close AutoEQ" : "AutoEQ Headphone Profiles",
+            zhHans: isExpanded ? "关闭耳机调音面板" : "AutoEQ 耳机调音曲线",
+            zhHant: isExpanded ? "關閉耳機調音面板" : "AutoEQ 耳機調音曲線",
+            ja: isExpanded ? "AutoEQ を閉じる" : "AutoEQ ヘッドホン補正"
+        )
         .animation(DesignTokens.Animation.hover, value: isButtonHovered)
     }
 

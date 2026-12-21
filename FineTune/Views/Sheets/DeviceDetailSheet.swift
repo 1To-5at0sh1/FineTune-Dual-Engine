@@ -140,7 +140,7 @@ struct DeviceDetailSheet: View {
         HStack(spacing: DesignTokens.Spacing.xs) {
             autoBadge
 
-            Text("Use FineTune's software volume")
+            Text(L10n.tr("Use software volume control", zhHans: "强制使用软件音量控制", zhHant: "強制使用軟體音量控制", ja: "ソフトウェア音量制御を使用"))
                 .font(DesignTokens.Typography.pickerText)
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
 
@@ -167,7 +167,7 @@ struct DeviceDetailSheet: View {
     // MARK: - Callout
 
     private var calloutText: some View {
-        Text("Turn on only if the volume slider doesn't work. FineTune remembers this for each device.")
+        Text(L10n.tr("Turn on only if the hardware volume slider doesn't adjust level on this DAC or monitor.", zhHans: "仅当外接声卡或显示器的硬件音量滑块无效时开启，每台设备会独立记住此偏好。", zhHant: "僅當外接聲卡或顯示器的硬體音量滑桿無效時開啟，每台裝置會獨立記住此偏好。", ja: "ハードウェア音量スライダーが効かない場合のみオンにしてください。"))
             .font(DesignTokens.Typography.caption)
             .foregroundStyle(DesignTokens.Colors.textTertiary)
             .fixedSize(horizontal: false, vertical: true)

@@ -48,7 +48,12 @@ struct AppEditRow: View {
                 }
                 .buttonStyle(.plain)
                 .onHover { isPinHovered = $0 }
-                .popupTooltip(isPinned ? "取消常驻显示" : "常驻显示在列表中", isPinned ? "Unpin App" : "Pin App to List")
+                .popupTooltip(
+                    isPinned ? "Unpin App" : "Pin App to List",
+                    zhHans: isPinned ? "取消常驻显示" : "常驻显示在列表中",
+                    zhHant: isPinned ? "取消常駐顯示" : "常駐顯示在列表中",
+                    ja: isPinned ? "ピン留めを解除" : "リストに常時表示"
+                )
                 .animation(DesignTokens.Animation.quick, value: isPinHovered)
             }
 
@@ -69,7 +74,12 @@ struct AppEditRow: View {
             }
             .buttonStyle(.plain)
             .onHover { isEyeHovered = $0 }
-            .popupTooltip(isIgnored ? "恢复接管此应用音频" : "忽略此应用音频", isIgnored ? "Restore App Audio" : "Ignore App Audio")
+            .popupTooltip(
+                isIgnored ? "Restore App Audio" : "Ignore App Audio",
+                zhHans: isIgnored ? "恢复接管此应用音频" : "忽略此应用音频",
+                zhHant: isIgnored ? "恢復接管此應用音訊" : "忽略此應用音訊",
+                ja: isIgnored ? "音声制御を再開" : "このアプリを無視"
+            )
             .animation(DesignTokens.Animation.quick, value: isEyeHovered)
         }
         .frame(height: DesignTokens.Dimensions.rowContentHeight)

@@ -40,7 +40,7 @@ private struct ThemeTile: View {
                         )
                 }
 
-            Text(preference.description)
+            Text(L10n.appearanceTitle(preference))
                 .font(.system(size: 11, weight: isSelected ? .semibold : .regular))
                 .foregroundStyle(isSelected ? .primary : .secondary)
         }
@@ -147,7 +147,7 @@ private struct PopupSizeTile: View {
                         )
                 }
 
-            Text(size.description)
+            Text(L10n.popupSizeTitle(size))
                 .font(.system(size: 11, weight: isSelected ? .semibold : .regular))
                 .foregroundStyle(isSelected ? .primary : .secondary)
         }

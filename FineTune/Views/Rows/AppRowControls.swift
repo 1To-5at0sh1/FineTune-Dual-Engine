@@ -154,7 +154,12 @@ struct AppRowControls: View {
             .buttonStyle(.plain)
             .accessibilityLabel(isEQExpanded ? "Close Equalizer" : "Equalizer")
             .onHover { isEQButtonHovered = $0 }
-            .popupTooltip(isEQExpanded ? "收起均衡器" : "均衡器（10 段 EQ）", isEQExpanded ? "Close Equalizer" : "10-Band Equalizer")
+            .popupTooltip(
+                isEQExpanded ? "Close Equalizer" : "10-Band Equalizer",
+                zhHans: isEQExpanded ? "收起均衡器" : "均衡器（10 段 EQ）",
+                zhHant: isEQExpanded ? "收起等化器" : "等化器（10 段 EQ）",
+                ja: isEQExpanded ? "イコライザーを閉じる" : "10バンド・イコライザー"
+            )
             .animation(.spring(response: 0.3, dampingFraction: 0.75), value: isEQExpanded)
             .animation(DesignTokens.Animation.hover, value: isEQButtonHovered)
         }

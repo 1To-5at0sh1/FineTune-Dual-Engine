@@ -2,16 +2,6 @@
 import AppKit
 import SwiftUI
 
-enum FTTooltip {
-    static let prefersChinese: Bool = {
-        Locale.preferredLanguages.contains { $0.lowercased().hasPrefix("zh") }
-    }()
-
-    static func text(_ zh: String, _ en: String) -> String {
-        prefersChinese ? zh : en
-    }
-}
-
 extension View {
     /// Displays a crisp, non-activating floating tooltip pill after a brief hover,
     /// working reliably inside non-activating `LSUIElement` menu-bar panels (`NSPanel`).
@@ -19,10 +9,19 @@ extension View {
         background(PopupTooltipRepresentable(text: text))
     }
 
-    /// Bilingual convenience overload (shows concise Chinese when the user's macOS
-    /// preferred languages include Chinese, otherwise concise English).
-    func popupTooltip(_ zh: String, _ en: String) -> some View {
-        background(PopupTooltipRepresentable(text: FTTooltip.text(zh, en)))
+    /// Multi-language convenience overload that automatically tracks the app's selected
+    /// language (including "Follow System") in real time.
+    func popupTooltip(
+        _ en: String,
+        zhHans: String,
+        zhHant: String? = nil,
+        ja: String? = nil
+    ) -> some View {
+        background(
+            PopupTooltipRepresentable(
+                text: L10n.tr(en, zhHans: zhHans, zhHant: zhHant, ja: ja)
+            )
+        )
     }
 }
 

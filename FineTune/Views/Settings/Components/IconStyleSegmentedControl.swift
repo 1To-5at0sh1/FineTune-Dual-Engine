@@ -55,6 +55,7 @@ private struct IconOption: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(style.rawValue)
+        .popupTooltip(L10n.iconStyleTitle(style))
     }
 }
 

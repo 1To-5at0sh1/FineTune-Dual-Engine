@@ -52,6 +52,11 @@ private struct HUDStyleOption: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
+        .popupTooltip(
+            style == .tahoe
+                ? L10n.tr("Tahoe Pill HUD", zhHans: "Tahoe 顶部胶囊样式", zhHant: "Tahoe 頂部膠囊樣式", ja: "Tahoe ピルスタイル")
+                : L10n.tr("Classic Square HUD", zhHans: "经典居中方框样式", zhHant: "經典置中方框樣式", ja: "クラシックスタイル")
+        )
     }
 
     @ViewBuilder

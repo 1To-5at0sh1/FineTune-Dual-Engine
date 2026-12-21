@@ -108,7 +108,7 @@ struct MenuBarPopupView: View {
                 deviceTabsHeader
                 Spacer()
                 if isEditingDevicePriority {
-                    Text("Drag or type a number to set priority")
+                    Text(L10n.tr("Drag or type a number to set priority", zhHans: "拖动或点击序号调整设备优先级", zhHant: "拖動或點擊序號調整裝置優先順序", ja: "ドラッグまたは番号入力で優先順を変更"))
                         .font(.system(size: 11))
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                 } else {
@@ -273,7 +273,7 @@ struct MenuBarPopupView: View {
             minHeight: DesignTokens.Dimensions.minTouchTarget
         )
         .contentShape(Rectangle())
-        .popupTooltip("发现新版本 v\(ver)，点击更新", "Install Update v\(ver)")
+        .popupTooltip("Install Update v\(ver)", zhHans: "发现新版本 v\(ver)，点击更新", zhHant: "發現新版本 v\(ver)，點擊更新", ja: "アップデート v\(ver) をインストール")
     }
 
     // MARK: - Direct Hardware Passthrough Button (Zero-Dot HAL Mode)
@@ -297,8 +297,10 @@ struct MenuBarPopupView: View {
         )
         .contentShape(Rectangle())
         .popupTooltip(
-            active ? "恢复独立音量与 EQ 混音" : "硬件直通（暂停混音与 EQ）",
-            active ? "Resume Per-App Mixing" : "Hardware Passthrough (Bypass Mixer)"
+            active ? "Resume Per-App Mixing" : "Hardware Passthrough (Bypass Mixer)",
+            zhHans: active ? "恢复独立音量与 EQ 混音" : "硬件直通（暂停混音与 EQ）",
+            zhHant: active ? "恢復獨立音量與 EQ 混音" : "硬體直通（暫停混音與 EQ）",
+            ja: active ? "アプリ別ミキサーを再開" : "ハードウェアパススルー（ミキサー一時停止）"
         )
     }
 
@@ -322,8 +324,10 @@ struct MenuBarPopupView: View {
         .contentShape(Rectangle())
         .animation(.spring(response: 0.3, dampingFraction: 0.75), value: isEditingDevicePriority)
         .popupTooltip(
-            isEditingDevicePriority ? "完成编辑" : "调整设备优先级与隐藏应用",
-            isEditingDevicePriority ? "Done Editing" : "Reorder Devices & Hide Apps"
+            isEditingDevicePriority ? "Done Editing" : "Reorder Devices & Hide Apps",
+            zhHans: isEditingDevicePriority ? "完成编辑" : "调整设备优先级与隐藏应用",
+            zhHant: isEditingDevicePriority ? "完成編輯" : "調整裝置優先順序與隱藏應用",
+            ja: isEditingDevicePriority ? "編集を完了" : "デバイス優先順とアプリ表示を編集"
         )
     }
 
@@ -343,7 +347,7 @@ struct MenuBarPopupView: View {
             minHeight: DesignTokens.Dimensions.minTouchTarget
         )
         .contentShape(Rectangle())
-        .popupTooltip("打开设置", "Open Settings")
+        .popupTooltip("Open Settings", zhHans: "打开设置", zhHant: "打開設定", ja: "設定を開く")
     }
 
     /// Handles Escape key: closes EQ first, then dismisses the popup.
@@ -414,7 +418,7 @@ struct MenuBarPopupView: View {
                     NSApplication.shared.terminate(nil)
                 } label: {
                     HStack(spacing: 6) {
-                        Text("Quit")
+                        Text(L10n.tr("Quit", zhHans: "退出", zhHant: "結束", ja: "終了"))
                         Text("⌘Q")
                             .foregroundStyle(DesignTokens.Colors.textTertiary)
                     }
@@ -434,7 +438,7 @@ struct MenuBarPopupView: View {
     private var defaultOutputDeviceName: String {
         guard let uid = deviceVolumeMonitor.defaultDeviceUID,
               let device = sortedDevices.first(where: { $0.uid == uid }) else {
-            return "No Output"
+            return L10n.tr("No Output", zhHans: "无输出设备", zhHant: "無輸出裝置", ja: "出力なし")
         }
         return device.name
     }
@@ -443,7 +447,7 @@ struct MenuBarPopupView: View {
     private var defaultInputDeviceName: String {
         guard let uid = deviceVolumeMonitor.defaultInputDeviceUID,
               let device = sortedInputDevices.first(where: { $0.uid == uid }) else {
-            return "No Input"
+            return L10n.tr("No Input", zhHans: "无麦克风", zhHant: "無麥克風", ja: "入力なし")
         }
         return device.name
     }
@@ -474,7 +478,7 @@ struct MenuBarPopupView: View {
         }
         .font(.system(size: 11))
         .foregroundStyle(DesignTokens.Colors.textSecondary)
-        .popupTooltip("当前默认输出与输入设备", "Current Default Devices")
+        .popupTooltip("Current Default Devices", zhHans: "当前默认输出与输入设备", zhHant: "目前預設輸出與輸入裝置", ja: "現在のデフォルト入出力デバイス")
     }
 
     // MARK: - Device Toggle
@@ -506,7 +510,7 @@ struct MenuBarPopupView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .popupTooltip("切换管理输出设备", "Output Devices")
+            .popupTooltip("Output Devices", zhHans: "切换管理输出设备", zhHant: "切換管理輸出裝置", ja: "出力デバイス")
 
             // Input (mic) button
             Button {
@@ -529,7 +533,7 @@ struct MenuBarPopupView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .popupTooltip("切换管理输入麦克风", "Input Devices")
+            .popupTooltip("Input Devices", zhHans: "切换管理输入麦克风", zhHant: "切換管理輸入麥克風", ja: "入力デバイス（マイク）")
         }
         .padding(3)
         .background(
@@ -563,7 +567,7 @@ struct MenuBarPopupView: View {
                 // Paired Bluetooth devices (output tab only)
                 if !showingInputDevices {
                     if !isBluetoothOn {
-                        Text("Turn on Bluetooth to connect devices")
+                        Text(L10n.tr("Turn on Bluetooth to connect devices", zhHans: "开启蓝牙以连接已配对耳机或音箱", zhHant: "開啟藍牙以連線已配對耳機或音箱", ja: "Bluetooth をオンにしてデバイスを接続"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .padding(.top, DesignTokens.Spacing.xs)
@@ -573,7 +577,7 @@ struct MenuBarPopupView: View {
                         let connectedNames = Set(editableDeviceOrder.map(\.name))
                         let filteredPaired = pairedDevices.filter { !connectedNames.contains($0.name) }
                         if !filteredPaired.isEmpty {
-                            SectionHeader(title: "Paired")
+                            SectionHeader(title: L10n.tr("Paired", zhHans: "已配对蓝牙设备", zhHant: "已配對藍牙裝置", ja: "ペアリング済み"))
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.top, DesignTokens.Spacing.xs)
 
@@ -767,13 +771,13 @@ struct MenuBarPopupView: View {
                 Image(systemName: "speaker.slash")
                     .font(.title)
                     .foregroundStyle(DesignTokens.Colors.textTertiary)
-                Text("No apps playing audio")
+                Text(L10n.tr("No apps playing audio", zhHans: "当前没有应用正在播放声音", zhHant: "目前沒有應用正在播放聲音", ja: "音声を再生中のアプリはありません"))
                     .font(.callout)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
 
                 let ignoredCount = audioEngine.settingsManager.getIgnoredAppInfo().count
                 if ignoredCount > 0 {
-                    Text("\(ignoredCount) ignored · edit to manage")
+                    Text(L10n.tr("\(ignoredCount) ignored · edit to manage", zhHans: "已忽略 \(ignoredCount) 个应用 · 点击右上角铅笔管理", zhHant: "已忽略 \(ignoredCount) 個應用 · 點擊右上角鉛筆管理", ja: "\(ignoredCount) 個を無視中 · 編集ボタンから管理"))
                         .font(DesignTokens.Typography.caption)
                         .foregroundStyle(DesignTokens.Colors.textTertiary)
                 }
@@ -786,11 +790,11 @@ struct MenuBarPopupView: View {
     @ViewBuilder
     private func appsSection(scrollProxy: ScrollViewProxy) -> some View {
         HStack {
-            SectionHeader(title: "Apps")
+            SectionHeader(title: L10n.tr("Apps", zhHans: "应用", zhHant: "應用", ja: "アプリ"))
             Spacer()
             let ignoredCount = audioEngine.settingsManager.getIgnoredAppInfo().count
             if ignoredCount > 0 && !isEditingDevicePriority {
-                Text("\(ignoredCount) ignored")
+                Text(L10n.tr("\(ignoredCount) ignored", zhHans: "已忽略 \(ignoredCount) 个", zhHant: "已忽略 \(ignoredCount) 個", ja: "\(ignoredCount) 個を無視中"))
                     .font(DesignTokens.Typography.caption)
                     .foregroundStyle(DesignTokens.Colors.textTertiary)
             }
@@ -869,7 +873,7 @@ struct MenuBarPopupView: View {
                 Divider()
                     .padding(.vertical, DesignTokens.Spacing.xs)
 
-                Text("Ignored")
+                Text(L10n.tr("Ignored", zhHans: "已忽略的应用", zhHant: "已忽略的應用", ja: "無視中のアプリ"))
                     .sectionHeaderStyle()
                     .padding(.bottom, DesignTokens.Spacing.xs)
 

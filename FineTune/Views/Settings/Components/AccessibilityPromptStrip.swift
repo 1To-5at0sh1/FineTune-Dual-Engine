@@ -1,14 +1,6 @@
 // FineTune/Views/Settings/Components/AccessibilityPromptStrip.swift
 import SwiftUI
 
-/// Inline strip prompting the user to grant Accessibility trust so the
-/// media-key tap can be installed. Lifted out of the previous
-/// `MediaKeyControlRow` so it can compose cleanly inside a `SettingsCard`.
-///
-/// Renders two states: untrusted (Grant button) and post-grant flourish
-/// (animated checkmark + "Granted" pill). The flourish duration is owned
-/// here because the parent only knows about the trust flag, not the
-/// transient celebration window.
 @MainActor
 struct AccessibilityPromptStrip: View {
     @Bindable var accessibility: AccessibilityPermissionService
@@ -41,7 +33,7 @@ struct AccessibilityPromptStrip: View {
             } else {
                 Button(action: { accessibility.requestAccess() }) {
                     HStack(spacing: 3) {
-                        Text("Grant")
+                        Text(L10n.tr("Grant", zhHans: "去授权", zhHant: "前往授權", ja: "許可する"))
                         Image(systemName: "arrow.up.right.square")
                             .font(.system(size: 9, weight: .medium))
                     }
@@ -49,7 +41,6 @@ struct AccessibilityPromptStrip: View {
                     .foregroundStyle(DesignTokens.Colors.accentPrimary)
                 }
                 .buttonStyle(.plain)
-                .accessibilityHint("Registers FineTune in the Accessibility list and opens System Settings.")
             }
         }
         .padding(.horizontal, DesignTokens.Spacing.md)
@@ -70,7 +61,7 @@ struct AccessibilityPromptStrip: View {
             Circle()
                 .fill(DesignTokens.Colors.vuGreen)
                 .frame(width: 5, height: 5)
-            Text("Granted")
+            Text(L10n.tr("Granted", zhHans: "已授权", zhHant: "已授權", ja: "許可済み"))
                 .font(.system(size: 9, weight: .semibold))
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
         }
@@ -85,8 +76,18 @@ struct AccessibilityPromptStrip: View {
 
     private var message: String {
         showingGrantedFlourish
-            ? "Access granted — volume keys now control FineTune."
-            : "FineTune needs Accessibility to intercept F10 / F11 / F12."
+            ? L10n.tr(
+                "Access granted — volume keys now control FineTune Dual Engine.",
+                zhHans: "辅助功能已授权 — 键盘音量键现已由 FineTune Dual Engine 接管。",
+                zhHant: "輔助使用已授權 — 鍵盤音量鍵現已由 FineTune Dual Engine 接管。",
+                ja: "権限が許可されました — メディアキーで音量を制御できます。"
+            )
+            : L10n.tr(
+                "FineTune Dual Engine needs Accessibility to intercept F10 / F11 / F12.",
+                zhHans: "需授予「辅助功能」权限以接管 F10 / F11 / F12 音量键与自定义 HUD。",
+                zhHant: "需授予「輔助使用」權限以接管 F10 / F11 / F12 音量鍵與自訂 HUD。",
+                ja: "F10 / F11 / F12 キーを制御するにはアクセシビリティ権限が必要です。"
+            )
     }
 
     private func triggerGrantedFlourish() {
