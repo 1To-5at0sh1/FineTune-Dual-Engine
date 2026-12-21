@@ -5,17 +5,17 @@
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSAudioCaptureUsageDescription</key>
-	<string>FineTune needs access to control volume levels for individual applications.</string>
+	<string>FineTune uses System Audio Capture only when you explicitly switch from Zero-Dot HAL Driver mode to Process Tap mode.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>FineTune needs microphone access to capture audio from apps using input-capable devices.</string>
+	<string>FineTune needs microphone access only when using Process Tap mode on input-capable devices.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>FineTune uses Bluetooth to connect paired audio devices from the menu bar.</string>
 	<key>SUFeedURL</key>
-	<string>https://raw.githubusercontent.com/ronitsingh10/FineTune/main/appcast.xml</string>
+	<string></string>
 	<key>SUPublicEDKey</key>
-	<string>xExSoQmCLDCez0KyhZ9EM9PdOZFZgyX/+VF+OVrpIlo=</string>
+	<string></string>
 	<key>SUEnableInstallerLauncherService</key>
-	<true/>
+	<false/>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

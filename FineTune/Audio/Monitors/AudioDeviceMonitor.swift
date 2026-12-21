@@ -160,6 +160,10 @@ final class AudioDeviceMonitor: AudioDeviceProviding {
                 // etc.) pass through.
                 if deviceID.isAggregateDevice() && name.hasPrefix("FineTune-") { continue }
 
+                // Skip FineTune's own Zero-Dot HAL virtual output device so it never
+                // appears as a physical speaker target in output device pickers.
+                if uid == HALDriverManager.virtualDeviceUID { continue }
+
                 // Respect the driver's own opt-out. `kAudioDevicePropertyIsHidden` is
                 // how drivers signal "maintenance/utility device, don't show in
                 // pickers" — mirrors what Apple's System Settings does.

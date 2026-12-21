@@ -27,6 +27,10 @@ nonisolated struct AppSettings: Codable, Equatable {
     var launchAtLogin: Bool = false
     var menuBarIconStyle: MenuBarIconStyle = .default
 
+    // Audio Engine Backend (Dual-Engine Fork)
+    var audioEngineBackend: AudioEngineBackend = .halZeroDot
+    var halHardwarePassthrough: Bool = false  // Direct hardware bypass (AirPods / Meeting Mode)
+
     // Audio
     var defaultNewAppVolume: Float = 1.0      // 100% (unity gain)
 
@@ -67,6 +71,8 @@ nonisolated struct AppSettings: Codable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? false
         menuBarIconStyle = try c.decodeIfPresent(MenuBarIconStyle.self, forKey: .menuBarIconStyle) ?? .default
+        audioEngineBackend = try c.decodeIfPresent(AudioEngineBackend.self, forKey: .audioEngineBackend) ?? .halZeroDot
+        halHardwarePassthrough = try c.decodeIfPresent(Bool.self, forKey: .halHardwarePassthrough) ?? false
         defaultNewAppVolume = try c.decodeIfPresent(Float.self, forKey: .defaultNewAppVolume) ?? 1.0
         lockInputDevice = try c.decodeIfPresent(Bool.self, forKey: .lockInputDevice) ?? true
         showDeviceDisconnectAlerts = try c.decodeIfPresent(Bool.self, forKey: .showDeviceDisconnectAlerts) ?? true

@@ -42,6 +42,11 @@ final class DeviceVolumeMonitor: DeviceVolumeProviding {
     /// Called when the default output device changes (newDeviceUID)
     var onDefaultDeviceChanged: ((String) -> Void)?
 
+    /// True while Zero-Dot HAL redirection pins macOS CoreAudio default output to `FineTune Audio`
+    /// while exposing the selected physical speaker as `defaultDeviceID` / `defaultDeviceUID`.
+    private(set) var isVirtualDefaultRedirectionActive: Bool = false
+    private var virtualDriverDeviceID: AudioDeviceID = .unknown
+
     // MARK: - Input Device State
 
     /// Volumes for all tracked input devices (keyed by AudioDeviceID)
@@ -402,7 +407,94 @@ final class DeviceVolumeMonitor: DeviceVolumeProviding {
         }
     }
 
-    /// Sets a device as the macOS system default output device
+    /// Pins macOS CoreAudio default output to `FineTune Audio` while keeping `defaultDeviceID`
+    /// and `defaultDeviceUID` pointed at the active physical speaker for FineTune UI, DDC, and AutoEQ.
+    @discardableResult
+    func engageVirtualDefaultRedirection(virtualDeviceID: AudioDeviceID) -> AudioDeviceID {
+        guard virtualDeviceID.isValid else { return defaultDeviceID }
+        virtualDriverDeviceID = virtualDeviceID
+
+        // Determine which physical output device should represent our primary speaker
+        var physicalID = defaultDeviceID
+        var physicalUID = defaultDeviceUID
+
+        if !physicalID.isValid || physicalID == virtualDeviceID || physicalUID == HALDriverManager.virtualDeviceUID {
+            if let currentOS = try? AudioDeviceID.readDefaultOutputDevice(),
+               currentOS.isValid,
+               currentOS != virtualDeviceID,
+               let osUID = try? currentOS.readDeviceUID(),
+               osUID != HALDriverManager.virtualDeviceUID {
+                physicalID = currentOS
+                physicalUID = osUID
+            } else if let fallback = HALDriverManager.findBestPhysicalOutputDevice() {
+                physicalID = fallback.id
+                physicalUID = fallback.uid
+            } else if let firstDev = deviceMonitor.outputDevices.first {
+                physicalID = firstDev.id
+                physicalUID = firstDev.uid
+            }
+        }
+
+        isVirtualDefaultRedirectionActive = true
+
+        if physicalID.isValid, physicalID != virtualDeviceID {
+            defaultDeviceID = physicalID
+            defaultDeviceUID = physicalUID ?? (try? physicalID.readDeviceUID())
+            HALDriverManager.persistFallbackPhysicalUID(defaultDeviceUID)
+            CrashGuard.setFallbackPhysicalOutputDevice(physicalID)
+        }
+
+        // Pin CoreAudio app default output to FineTune Audio
+        if (try? AudioDeviceID.readDefaultOutputDevice()) != virtualDeviceID {
+            try? AudioDeviceID.setDefaultOutputDevice(virtualDeviceID)
+        }
+
+        // Keep system alert output pointed directly at a physical speaker
+        if isSystemFollowingDefault, defaultDeviceID.isValid, defaultDeviceID != virtualDeviceID {
+            setSystemDevice(defaultDeviceID)
+            refreshSystemDevice()
+        } else if systemDeviceUID == HALDriverManager.virtualDeviceUID,
+                  defaultDeviceID.isValid,
+                  defaultDeviceID != virtualDeviceID {
+            setSystemDevice(defaultDeviceID)
+            refreshSystemDevice()
+        }
+
+        logger.info("Engaged Zero-Dot virtual default redirection -> physical speaker \(self.defaultDeviceUID ?? "unknown")")
+        return defaultDeviceID
+    }
+
+    /// Releases `FineTune Audio` pinning and restores macOS CoreAudio default output directly to the physical speaker.
+    func disengageVirtualDefaultRedirection() {
+        let wasActive = isVirtualDefaultRedirectionActive
+        isVirtualDefaultRedirectionActive = false
+        virtualDriverDeviceID = .unknown
+        CrashGuard.setFallbackPhysicalOutputDevice(.unknown)
+
+        var restoreID = defaultDeviceID
+        if !restoreID.isValid || defaultDeviceUID == HALDriverManager.virtualDeviceUID {
+            if let fallback = HALDriverManager.findBestPhysicalOutputDevice() {
+                restoreID = fallback.id
+                defaultDeviceID = fallback.id
+                defaultDeviceUID = fallback.uid
+            }
+        }
+
+        let currentOSDefault = try? AudioDeviceID.readDefaultOutputDevice()
+        let currentOSUID = currentOSDefault.flatMap { try? $0.readDeviceUID() }
+        if (wasActive || currentOSUID == HALDriverManager.virtualDeviceUID), restoreID.isValid {
+            try? AudioDeviceID.setDefaultOutputDevice(restoreID)
+            if isSystemFollowingDefault {
+                setSystemDevice(restoreID)
+                refreshSystemDevice()
+            }
+            logger.info("Disengaged Zero-Dot virtual default redirection -> restored CoreAudio default \(restoreID)")
+        } else {
+            refreshDefaultDevice()
+        }
+    }
+
+    /// Sets a device as the macOS system default output device (or updates the redirected physical speaker in Zero-Dot mode)
     @discardableResult
     func setDefaultDevice(_ deviceID: AudioDeviceID) -> Bool {
         guard deviceID.isValid else {
@@ -410,8 +502,39 @@ final class DeviceVolumeMonitor: DeviceVolumeProviding {
             return false
         }
 
+        if isVirtualDefaultRedirectionActive,
+           virtualDriverDeviceID.isValid,
+           deviceID != virtualDriverDeviceID {
+            let oldUID = defaultDeviceUID
+            let newUID = deviceMonitor.device(for: deviceID)?.uid ?? (try? deviceID.readDeviceUID())
+            defaultDeviceID = deviceID
+            defaultDeviceUID = newUID
+            HALDriverManager.persistFallbackPhysicalUID(newUID)
+            CrashGuard.setFallbackPhysicalOutputDevice(deviceID)
+
+            if (try? AudioDeviceID.readDefaultOutputDevice()) != virtualDriverDeviceID {
+                try? AudioDeviceID.setDefaultOutputDevice(virtualDriverDeviceID)
+            }
+            if isSystemFollowingDefault {
+                setSystemDevice(deviceID)
+                refreshSystemDevice()
+            }
+
+            // Fire asynchronously on main queue to match CoreAudio listener ordering expected by EchoTracker
+            if let newUID, newUID != oldUID {
+                Task { @MainActor [weak self] in
+                    self?.onDefaultDeviceChanged?(newUID)
+                }
+            }
+            logger.debug("Set redirected physical default output device to \(deviceID) (\(newUID ?? "nil"))")
+            return true
+        }
+
         do {
             try AudioDeviceID.setDefaultOutputDevice(deviceID)
+            if let uid = try? deviceID.readDeviceUID(), uid != HALDriverManager.virtualDeviceUID {
+                HALDriverManager.persistFallbackPhysicalUID(uid)
+            }
             logger.debug("Set default output device to \(deviceID)")
             return true
         } catch {
@@ -547,11 +670,49 @@ final class DeviceVolumeMonitor: DeviceVolumeProviding {
 
     private func refreshDefaultDevice() {
         do {
-            let newDeviceID = try AudioDeviceID.readDefaultOutputDevice()
+            let osDeviceID = try AudioDeviceID.readDefaultOutputDevice()
+            let osDeviceUID = osDeviceID.isValid ? (try? osDeviceID.readDeviceUID()) : nil
 
-            if newDeviceID.isValid {
-                defaultDeviceID = newDeviceID
-                defaultDeviceUID = try? newDeviceID.readDeviceUID()
+            if isVirtualDefaultRedirectionActive {
+                // While Zero-Dot redirection is active, FineTune Audio is our CoreAudio capture sink,
+                // never the exposed physical default speaker.
+                if osDeviceUID == HALDriverManager.virtualDeviceUID || !osDeviceID.isValid {
+                    if let curUID = defaultDeviceUID,
+                       curUID != HALDriverManager.virtualDeviceUID,
+                       let liveDev = deviceMonitor.device(for: curUID) {
+                        defaultDeviceID = liveDev.id
+                        defaultDeviceUID = liveDev.uid
+                    } else if let fallback = HALDriverManager.findBestPhysicalOutputDevice() {
+                        defaultDeviceID = fallback.id
+                        defaultDeviceUID = fallback.uid
+                        HALDriverManager.persistFallbackPhysicalUID(fallback.uid)
+                    }
+                } else {
+                    // macOS hot-plug or Control Center picked a real physical speaker: adopt it and re-pin FineTune Audio!
+                    defaultDeviceID = osDeviceID
+                    defaultDeviceUID = osDeviceUID
+                    HALDriverManager.persistFallbackPhysicalUID(osDeviceUID)
+                    CrashGuard.setFallbackPhysicalOutputDevice(osDeviceID)
+                    if virtualDriverDeviceID.isValid {
+                        try? AudioDeviceID.setDefaultOutputDevice(virtualDriverDeviceID)
+                    }
+                }
+                return
+            }
+
+            // Non-redirected mode: if CoreAudio was left pinned to FineTune Audio from a previous crash, recover physical speaker
+            if osDeviceUID == HALDriverManager.virtualDeviceUID,
+               let fallback = HALDriverManager.findBestPhysicalOutputDevice() {
+                try? AudioDeviceID.setDefaultOutputDevice(fallback.id)
+                defaultDeviceID = fallback.id
+                defaultDeviceUID = fallback.uid
+                return
+            }
+
+            if osDeviceID.isValid {
+                defaultDeviceID = osDeviceID
+                defaultDeviceUID = osDeviceUID
+                HALDriverManager.persistFallbackPhysicalUID(osDeviceUID)
                 logger.debug("Default device ID: \(self.defaultDeviceID), UID: \(self.defaultDeviceUID ?? "nil")")
             } else {
                 logger.warning("Default output device is invalid")
@@ -565,6 +726,15 @@ final class DeviceVolumeMonitor: DeviceVolumeProviding {
     }
 
     private func handleDefaultDeviceChanged() {
+        if isVirtualDefaultRedirectionActive {
+            let osID = (try? AudioDeviceID.readDefaultOutputDevice()) ?? .unknown
+            let osUID = osID.isValid ? (try? osID.readDeviceUID()) : nil
+            // Ignore echo from our own re-pinning of FineTune Audio
+            if osID == virtualDriverDeviceID || osUID == HALDriverManager.virtualDeviceUID {
+                return
+            }
+        }
+
         let oldUID = defaultDeviceUID
         logger.debug("Default output device changed")
         refreshDefaultDevice()
@@ -575,7 +745,9 @@ final class DeviceVolumeMonitor: DeviceVolumeProviding {
             // Re-read default first — the callback above may have overridden it
             // (e.g., AudioEngine enforcing priority-based routing).
             if isSystemFollowingDefault {
-                refreshDefaultDevice()
+                if !isVirtualDefaultRedirectionActive {
+                    refreshDefaultDevice()
+                }
                 if defaultDeviceID.isValid {
                     setSystemDevice(defaultDeviceID)
                     refreshSystemDevice()

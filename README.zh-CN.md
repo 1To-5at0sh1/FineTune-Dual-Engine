@@ -30,7 +30,41 @@
   <img src="assets/screenshot-eq.png" alt="FineTune：Brave 浏览器一行展开，EQ 面板打开，已选中「Vocal Clarity」预设" width="700">
 </p>
 
-## 安装
+## 双引擎定制版（零隐私圆点 HAL 驱动 + 原生 Process Tap 热切换）
+
+本仓库基于 [ronitsingh10/FineTune](https://github.com/ronitsingh10/FineTune)（GPL-3.0）构建了**双引擎实时热切换架构**，将 macOS 右上角菜单栏的紫点（录屏/系统录音）与橙点（麦克风）严格留给真正高风险的录制场景：
+
+| 特性对比 | 引擎一：Zero-Dot HAL 驱动模式（默认） | 引擎二：Process Tap 无驱动模式（上游兼容） |
+| :--- | :--- | :--- |
+| **底层拦截机制** | 纯输出 `AudioServerPlugIn`（`FineTuneHAL.driver`，零输入流）+ POSIX `shm_open` 无锁共享内存 + 纯输出 `AUHAL` | `AudioHardwareCreateProcessTap` + 私有聚合设备 |
+| **录屏与系统录音 TCC 权限** | **零权限（冷启动不弹窗）** | 必须授权（`Screen & System Audio Recording`） |
+| **菜单栏紫色隐私圆点** | **永不触发** | 只要有应用发声即常亮 |
+| **菜单栏橙色麦克风圆点** | **永不触发**（驱动与宿主均严格零输入流） | 不触发 |
+| **`F10–F12` 媒体音量键** | 原生支持（通过虚拟声卡音量控制转发至硬件/DDC/软件层，无需辅助功能权限） | 需授予辅助功能（Accessibility）权限 |
+| **DSP 与多设备路由** | 100% 复用（4 倍放大、10 段 EQ、AutoEQ、ISO 226 等响度补偿、多设备同时输出、一键硬件直通） | 100% 复用 |
+
+### 编译与一键安装
+
+```bash
+# 1. 运行无锁共享内存与 10 分钟 +150 ppm 晶振时钟漂移自适应重采样测试
+make test
+
+# 2. 编译并安装 FineTuneHAL.driver 与异常退出回退看门狗（需管理员密码）
+make install-driver
+
+# 3. 编译 Release 版 FineTune.app（已自动内嵌驱动安装包，可直接拖入 /Applications）
+make app
+open ./build/FineTune.app
+```
+
+也可以直接用 **Xcode 16+** 打开 `FineTune.xcodeproj` 按 **⌘R** 编译运行——Xcode 构建阶段会自动将 `FineTuneHAL.driver` 打包进 `FineTune.app/Contents/Resources/HALSupport/`，支持在应用内 **Settings → Audio → Audio Engine** 中一键安装/修复/卸载驱动、一键开启通话/AirPods 硬件直通，以及在两种引擎间实时无损热切换。
+
+随时卸载驱动并恢复系统原生音频输出：
+```bash
+make uninstall-driver
+```
+
+## 上游原版安装
 
 **Homebrew**（推荐）
 

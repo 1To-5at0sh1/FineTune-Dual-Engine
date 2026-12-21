@@ -6,7 +6,10 @@ struct UpdatesTab: View {
     @ObservedObject var updateManager: UpdateManager
 
     private var lastCheckDescription: String {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.9.0"
+        if !updateManager.isFeedConfigured {
+            return "Version \(version) (Dual-Engine Fork) · Upstream Sparkle feed disabled to preserve Zero-Dot HAL backend"
+        }
         if let date = updateManager.lastUpdateCheckDate {
             let formatter = RelativeDateTimeFormatter()
             formatter.unitsStyle = .abbreviated
@@ -28,16 +31,19 @@ struct UpdatesTab: View {
                 SettingsSection("Software Updates") {
                     SettingsRow(
                         "Automatic updates",
-                        description: "Check for new versions automatically"
+                        description: updateManager.isFeedConfigured
+                            ? "Check for new versions automatically"
+                            : "Configure your own fork SUFeedURL in Info.plist to enable Sparkle updates"
                     ) {
                         Toggle("", isOn: automaticallyChecksBinding)
                             .toggleStyle(.switch)
                             .controlSize(.small)
                             .labelsHidden()
+                            .disabled(!updateManager.isFeedConfigured)
                     }
                     SettingsRowDivider()
                     SettingsRow(
-                        "Last checked",
+                        "Build status",
                         description: lastCheckDescription
                     ) {
                         Button("Check Now") {
@@ -45,6 +51,7 @@ struct UpdatesTab: View {
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
+                        .disabled(!updateManager.isFeedConfigured)
                     }
                 }
             }

@@ -12,17 +12,39 @@ private nonisolated(unsafe) var gDeviceCount: Int32 = 0
 private nonisolated(unsafe) var gDeviceLock = os_unfair_lock()
 private nonisolated let gMaxDeviceSlots = 64
 
+/// Fallback physical output AudioDeviceID restored via Mach IPC to `coreaudiod`
+/// if FineTune crashes while `FineTune Audio` (`com.finetune.hal.virtual-output`) is pinned as default.
+private nonisolated(unsafe) var gFallbackPhysicalOutputDeviceID: AudioDeviceID = AudioDeviceID(kAudioObjectUnknown)
+
 // MARK: - Crash Signal Handler
 
 /// C-compatible crash signal handler. Destroys all tracked aggregate devices
-/// via IPC to coreaudiod, then re-raises the signal for default crash behavior.
+/// and restores physical default output via IPC to coreaudiod, then re-raises the signal.
 ///
-/// ASYNC-SIGNAL-SAFETY: AudioHardwareDestroyAggregateDevice is a Mach IPC call
-/// to coreaudiod and doesn't depend on in-process heap state. The fixed-size C
-/// buffer avoids any Swift or libc heap operations.
+/// ASYNC-SIGNAL-SAFETY: CoreAudio property/aggregate calls are Mach IPC messages
+/// to coreaudiod and don't depend on in-process Swift heap state.
 private nonisolated func crashSignalHandler(_ sig: Int32) {
     // Reset to default FIRST to prevent infinite recursion if cleanup itself crashes
     signal(sig, SIG_DFL)
+
+    let fallbackID = gFallbackPhysicalOutputDeviceID
+    if fallbackID != AudioDeviceID(kAudioObjectUnknown) {
+        var restoreID = fallbackID
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        let size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        _ = AudioObjectSetPropertyData(
+            AudioObjectID(kAudioObjectSystemObject),
+            &address,
+            0,
+            nil,
+            size,
+            &restoreID
+        )
+    }
 
     if let slots = gDeviceSlots {
         let n = Int(gDeviceCount)
@@ -34,7 +56,7 @@ private nonisolated func crashSignalHandler(_ sig: Int32) {
         }
     }
 
-    // Re-raise with default handler for normal crash behavior (crash report, core dump)
+    // Re-raise with default handler for normal crash behavior (crash report, exit code)
     raise(sig)
 }
 
@@ -42,14 +64,10 @@ private nonisolated let logger = Logger(subsystem: "com.finetuneapp.FineTune", c
 
 // MARK: - Public API
 
-/// Tracks live aggregate device IDs and destroys them on crash signals
-/// (SIGABRT, SIGSEGV, SIGBUS, SIGTRAP).
-///
-/// Uses a fixed-size C buffer (not Swift collections) so the signal handler
-/// only touches async-signal-safe memory.
+/// Tracks live aggregate device IDs and HAL fallback physical output ID, cleaning up on abnormal termination.
 nonisolated enum CrashGuard {
-    /// Allocates the tracking buffer and installs crash signal handlers.
-    /// Call once on app startup, before creating any taps.
+    /// Allocates the tracking buffer and installs crash/termination signal handlers.
+    /// Call once on app startup, before creating any taps or engaging HAL redirection.
     static func install() {
         let buffer = UnsafeMutablePointer<AudioObjectID>.allocate(capacity: gMaxDeviceSlots)
         buffer.initialize(repeating: AudioObjectID(kAudioObjectUnknown), count: gMaxDeviceSlots)
@@ -59,6 +77,16 @@ nonisolated enum CrashGuard {
         signal(SIGSEGV, crashSignalHandler)
         signal(SIGBUS, crashSignalHandler)
         signal(SIGTRAP, crashSignalHandler)
+        signal(SIGTERM, crashSignalHandler)
+        signal(SIGINT, crashSignalHandler)
+    }
+
+    /// Updates the physical output device restored automatically on abnormal process exit.
+    /// Pass `AudioDeviceID(kAudioObjectUnknown)` when Zero-Dot redirection is disengaged.
+    static func setFallbackPhysicalOutputDevice(_ deviceID: AudioDeviceID) {
+        os_unfair_lock_lock(&gDeviceLock)
+        gFallbackPhysicalOutputDeviceID = deviceID
+        os_unfair_lock_unlock(&gDeviceLock)
     }
 
     /// Registers an aggregate device for crash-safe cleanup.

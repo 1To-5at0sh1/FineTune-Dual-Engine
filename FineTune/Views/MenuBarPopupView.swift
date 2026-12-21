@@ -73,9 +73,6 @@ struct MenuBarPopupView: View {
     /// collapsed). Mirrors the `expandedRowID` pattern used for per-app EQ.
     @State private var expandedDeviceUID: String?
 
-    /// Hover state for support link heart animation
-    @State private var isSupportHovered = false
-
     /// Namespace for device toggle animation
     @Namespace private var deviceToggleNamespace
 
@@ -118,6 +115,9 @@ struct MenuBarPopupView: View {
                     defaultDevicesStatus
                 }
                 Spacer()
+                if audioEngine.audioEngineBackend == .halZeroDot && audioEngine.halDriverManager.isDriverLoaded {
+                    hardwarePassthroughButton
+                }
                 editPriorityButton
                 settingsButton
             }
@@ -253,6 +253,31 @@ struct MenuBarPopupView: View {
         }
     }
 
+    // MARK: - Direct Hardware Passthrough Button (Zero-Dot HAL Mode)
+
+    private var hardwarePassthroughButton: some View {
+        let active = audioEngine.isHALHardwarePassthrough
+        return Button(
+            active ? "Resume Zero-Dot Mixing" : "Direct Hardware Passthrough (Calls / AirPods)",
+            systemImage: active ? "bolt.horizontal.circle.fill" : "bolt.horizontal.circle"
+        ) {
+            audioEngine.setHALHardwarePassthrough(!active)
+        }
+        .labelStyle(.iconOnly)
+        .buttonStyle(.plain)
+        .font(.system(size: 12, weight: active ? .bold : .regular))
+        .symbolRenderingMode(.hierarchical)
+        .foregroundStyle(active ? Color.accentColor : DesignTokens.Colors.interactiveDefault)
+        .frame(
+            minWidth: DesignTokens.Dimensions.minTouchTarget,
+            minHeight: DesignTokens.Dimensions.minTouchTarget
+        )
+        .contentShape(Rectangle())
+        .help(active
+            ? "Direct Hardware Passthrough active — click to resume Zero-Dot per-app mixing"
+            : "Temporarily bypass FineTune Audio for ultra-low-latency calls / AirPods")
+    }
+
     // MARK: - Edit Priority Button
 
     /// Edit priority button — pencil ↔ checkmark, styled to match settingsButton
@@ -345,24 +370,8 @@ struct MenuBarPopupView: View {
             Divider()
                 .padding(.vertical, DesignTokens.Spacing.xs)
 
-            // Footer: support link + quit
+            // Footer: quit
             HStack {
-                Button {
-                    NSWorkspace.shared.open(DesignTokens.Links.support)
-                } label: {
-                    Label("Donate", systemImage: isSupportHovered ? "heart.fill" : "heart")
-                }
-                .buttonStyle(.plain)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(isSupportHovered ? Color(nsColor: .systemPink) : DesignTokens.Colors.textTertiary)
-                .onHover { hovering in
-                    withAnimation(DesignTokens.Animation.hover) {
-                        isSupportHovered = hovering
-                    }
-                }
-                .accessibilityLabel("Donate to FineTune")
-                .help("Donate to FineTune")
-
                 Spacer()
 
                 Button {
@@ -752,7 +761,11 @@ struct MenuBarPopupView: View {
         }
         .padding(.bottom, DesignTokens.Spacing.xs)
 
-        if permission.status != .authorized {
+        if audioEngine.audioEngineBackend == .halZeroDot && !audioEngine.halDriverManager.isDriverLoaded {
+            HALDriverSetupBannerView(audioEngine: audioEngine)
+        } else if audioEngine.audioEngineBackend == .halZeroDot && audioEngine.isHALHardwarePassthrough {
+            HALHardwarePassthroughBannerView(audioEngine: audioEngine)
+        } else if audioEngine.audioEngineBackend == .processTap && permission.status != .authorized {
             PermissionBannerView(permission: permission)
         } else if isEditingDevicePriority {
             appEditModeContent

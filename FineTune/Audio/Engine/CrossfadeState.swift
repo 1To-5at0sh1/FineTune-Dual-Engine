@@ -93,9 +93,9 @@ nonisolated struct CrossfadeState: @unchecked Sendable {
     @inline(__always)
     mutating func updateProgress(samples: Int) -> Float {
         secondarySamplesProcessed += samples
-        if phase == .crossfading {
+        if phase == .crossfading, totalSamples > 0 {
             secondarySampleCount += Int64(samples)
-            progress = min(1.0, Float(secondarySampleCount) / Float(max(1, totalSamples)))
+            progress = min(1.0, Float(secondarySampleCount) / Float(totalSamples))
         }
         return progress
     }

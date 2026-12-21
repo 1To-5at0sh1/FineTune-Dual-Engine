@@ -2,6 +2,38 @@
 import Foundation
 import AppKit
 
+// MARK: - Audio Engine Backend (Dual-Engine Switch)
+
+/// Selects how FineTune intercepts per-application audio streams.
+/// - `.halZeroDot`: Output-Only CoreAudio HAL virtual device (`FineTuneHAL.driver`) + POSIX shared memory
+///   + pure-output AUHAL physical renderers. Requires zero TCC permissions and triggers zero purple/orange menu-bar dots.
+/// - `.processTap`: Upstream driverless `AudioHardwareCreateProcessTap` engine. Requires macOS System Audio Recording
+///   permission and displays the macOS purple menu-bar indicator while active.
+nonisolated enum AudioEngineBackend: String, Codable, CaseIterable, Identifiable, CustomStringConvertible, Sendable {
+    case halZeroDot
+    case processTap
+
+    var id: String { rawValue }
+
+    var description: String {
+        switch self {
+        case .halZeroDot:
+            return "Zero-Dot HAL Driver"
+        case .processTap:
+            return "Process Tap (Driverless)"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .halZeroDot:
+            return "Output-only virtual driver · Zero TCC permissions · No purple or orange privacy dots"
+        case .processTap:
+            return "No driver install · Requires System Audio Recording permission · Shows purple menu-bar dot"
+        }
+    }
+}
+
 // MARK: - App-Wide Settings Enums
 
 enum MenuBarIconStyle: String, Codable, CaseIterable, Identifiable {

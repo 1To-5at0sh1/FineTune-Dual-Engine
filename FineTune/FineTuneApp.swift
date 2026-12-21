@@ -101,7 +101,7 @@ struct FineTuneApp: App {
     }
 
     init() {
-        // Install crash handler to clean up aggregate devices on abnormal exit
+        // Install crash handler to clean up aggregate devices and restore physical output on abnormal exit
         CrashGuard.install()
         // Destroy any orphaned aggregate devices from previous crashes
         OrphanedTapCleanup.destroyOrphanedDevices()
@@ -121,9 +121,6 @@ struct FineTuneApp: App {
         let feedbackPlayer = VolumeFeedbackPlayer()
 
         // Wire the interactive Tahoe slider back to the device volume monitor.
-        // Mirrors the mute semantics applied for media-key drags (auto-unmute
-        // when ramping above 0 from muted; auto-mute when dragging down to 0)
-        // so the HUD slider and F11/F12 behave identically.
         hud.volumeWriter = { [weak engine] sliderFraction in
             guard let engine else { return }
             let volumeMonitor = engine.deviceVolumeMonitor
@@ -167,12 +164,17 @@ struct FineTuneApp: App {
             settings: settings
         )
         monitor.iconCoordinator = coordinator
+
+        // When running Zero-Dot HAL without Accessibility permission, macOS routes F10-F12
+        // natively to `FineTune Audio` -> forwarded to the physical device + menu-bar icon flash!
+        engine.halRouter.onNativeMasterVolumeEvent = { [weak coordinator] _, _ in
+            coordinator?.flashDevice()
+        }
+
         // Defer start() so NSApplication.shared is fully bootstrapped before we walk NSApp.windows.
         DispatchQueue.main.async { [coordinator] in coordinator.start() }
         _iconCoordinator = State(initialValue: coordinator)
 
-        // Render the scene's first frame with the user's chosen style instead of a generic
-        // placeholder, so non-speaker styles don't briefly flash a speaker icon at launch.
         let launchVolumeMonitor = engine.deviceVolumeMonitor
         let launchID = launchVolumeMonitor.defaultDeviceID
         let launchState = MenuBarIconState.baseline(
@@ -186,26 +188,15 @@ struct FineTuneApp: App {
                 overrideForUID: { settings.getDeviceIconOverride(for: $0) }
             )
         )
-        // The fallback must go through the shared canvas too, or the status
-        // item launches at natural symbol width and jumps on the first apply().
         launchIconImage = launchState.image.nsImage()
             ?? MenuBarIconImage.systemSymbol("speaker.wave.2").nsImage()!
 
-        // Start Accessibility polling immediately so `isTrustedCached` is live
-        // before the user first opens Settings. The trust-flip callback wires
-        // the monitor to reconcile its tap state whenever trust changes — this
-        // is the single source of truth for retroactive start/stop (a `.onChange`
-        // inside MenuBarPopupView would miss flips when the popup is closed).
         accessibilityService.onTrustChanged = { [weak monitor] _ in
             monitor?.reconcile()
         }
         accessibilityService.start()
         monitor.reconcile()
 
-        // Global hotkeys (KeyboardShortcuts SPM, Carbon-backed; no Accessibility
-        // permission required for the hotkey itself). Registry start() is deferred
-        // to a SwiftUI `.task` on the popup content so the FluidMenuBarExtra
-        // status item has been materialized before any hotkey can fire.
         let popupController = MenuBarPopupController()
         let resolver = TargetAppResolver(
             ownBundleID: Bundle.main.bundleIdentifier ?? "com.finetuneapp.FineTune"
@@ -225,35 +216,34 @@ struct FineTuneApp: App {
         // Pass engine to AppDelegate
         _appDelegate.wrappedValue.audioEngine = engine
 
-        if permission.status == .unknown {
+        // CRITICAL ZERO-TCC GUARD: Only prompt for System Audio Capture permission if the user
+        // has explicitly chosen `.processTap` mode. `.halZeroDot` launches with ZERO TCC prompts!
+        if settings.appSettings.audioEngineBackend == .processTap && permission.status == .unknown {
             permission.request()
         }
-
-        // DeviceVolumeMonitor is now created and started inside AudioEngine
-        // This ensures proper initialization order: deviceMonitor.start() -> deviceVolumeMonitor.start()
 
         // Set delegate before requesting authorization so willPresent is called
         UNUserNotificationCenter.current().delegate = _appDelegate.wrappedValue
 
         // Request notification authorization (for device disconnect alerts)
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { granted, error in
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { _, error in
             if let error {
                 logger.error("Notification authorization error: \(error.localizedDescription)")
             }
-            // If not granted, notifications will silently not appear - acceptable behavior
         }
 
-        // Flush debounced settings + tear down the CGEventTap before dealloc.
+        // Restore physical default output + tear down listeners + flush settings on quit (⌘Q).
         NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification,
             object: nil,
             queue: .main
-        ) { [settings, monitor, accessibilityService, hud, coordinator] _ in
+        ) { [engine, settings, monitor, accessibilityService, hud, coordinator] _ in
             MainActor.assumeIsolated {
                 coordinator.stop()
                 monitor.stop()
                 accessibilityService.stop()
                 hud.shutdown()
+                engine.shutdown()
                 settings.flushSync()
             }
         }

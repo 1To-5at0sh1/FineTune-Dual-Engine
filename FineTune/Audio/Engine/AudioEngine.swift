@@ -16,6 +16,9 @@ final class AudioEngine {
     let autoEQProfileManager: AutoEQProfileManager
     let permission: AudioRecordingPermission
     let appListCoordinator: AppListCoordinator
+    let halDriverManager: HALDriverManager
+    private(set) var halRouter: HALSharedOutputRouter!
+    private let customTapFactoryProvided: Bool
 
     #if !APP_STORE
     let ddcController: DDCController
@@ -24,7 +27,30 @@ final class AudioEngine {
     private var taps: [pid_t: any ProcessTapControlling] = [:]
 
     /// Factory for creating tap controllers. Overridable for testing.
-    private let tapFactory: @MainActor (AudioApp, [String], String?) throws -> any ProcessTapControlling
+    private var tapFactory: (@MainActor (AudioApp, [String], String?) throws -> any ProcessTapControlling)!
+
+    /// Active audio interception backend selected by the user.
+    var audioEngineBackend: AudioEngineBackend {
+        settingsManager.appSettings.audioEngineBackend
+    }
+
+    /// True when Direct Hardware Passthrough (AirPods / Call Mode) temporarily bypasses `FineTune Audio`.
+    var isHALHardwarePassthrough: Bool {
+        settingsManager.appSettings.halHardwarePassthrough
+    }
+
+    /// True when the currently selected backend has everything required to intercept and route per-app audio.
+    var isCaptureReady: Bool {
+        if customTapFactoryProvided {
+            return permission.status == .authorized
+        }
+        switch audioEngineBackend {
+        case .halZeroDot:
+            return halDriverManager.isDriverLoaded && !isHALHardwarePassthrough
+        case .processTap:
+            return permission.status == .authorized
+        }
+    }
 
     /// Closure to check if a device is alive. Overridable for testing.
     private let isAliveCheck: (AudioDeviceID) -> Bool
@@ -226,19 +252,23 @@ final class AudioEngine {
         }
         #endif
 
-        // Tap factory: use provided factory or default to ProcessTapController
+        let driverMgr = HALDriverManager()
+        self.halDriverManager = driverMgr
+        self.customTapFactoryProvided = (tapFactory != nil)
+
+        let router = HALSharedOutputRouter(
+            driverManager: driverMgr,
+            deviceMonitor: self.deviceMonitor,
+            deviceVolumeMonitor: self.deviceVolumeMonitor
+        )
+        self.halRouter = router
+
+        // Tap factory: use provided test factory, or dynamically dispatch between Zero-Dot HAL and Process Tap
         if let factory = tapFactory {
             self.tapFactory = factory
         } else {
-            self.tapFactory = { app, deviceUIDs, preferredSource in
-                if deviceUIDs.count == 1 {
-                    return ProcessTapController(
-                        app: app,
-                        targetDeviceUID: deviceUIDs[0],
-                        deviceMonitor: realDeviceMonitor,
-                        preferredTapSourceDeviceUID: preferredSource
-                    )
-                } else {
+            self.tapFactory = { [weak self] app, deviceUIDs, preferredSource in
+                guard let self else {
                     return ProcessTapController(
                         app: app,
                         targetDeviceUIDs: deviceUIDs,
@@ -246,6 +276,42 @@ final class AudioEngine {
                         preferredTapSourceDeviceUID: preferredSource
                     )
                 }
+                switch self.audioEngineBackend {
+                case .halZeroDot:
+                    return HALAppStreamController(
+                        app: app,
+                        targetDeviceUIDs: deviceUIDs,
+                        router: self.halRouter,
+                        deviceMonitor: self.deviceMonitor,
+                        deviceVolumeMonitor: self.deviceVolumeMonitor,
+                        autoEQResolver: { [weak self] uid in
+                            self?.autoEQProfileForActivation(deviceUID: uid)
+                        }
+                    )
+                case .processTap:
+                    if deviceUIDs.count == 1 {
+                        return ProcessTapController(
+                            app: app,
+                            targetDeviceUID: deviceUIDs[0],
+                            deviceMonitor: realDeviceMonitor,
+                            preferredTapSourceDeviceUID: preferredSource
+                        )
+                    } else {
+                        return ProcessTapController(
+                            app: app,
+                            targetDeviceUIDs: deviceUIDs,
+                            deviceMonitor: realDeviceMonitor,
+                            preferredTapSourceDeviceUID: preferredSource
+                        )
+                    }
+                }
+            }
+        }
+
+        driverMgr.onDriverAvailabilityChanged = { [weak self] _ in
+            guard let self, !self.customTapFactoryProvided else { return }
+            if self.audioEngineBackend == .halZeroDot {
+                self.reconcileHALBackendState()
             }
         }
 
@@ -262,9 +328,6 @@ final class AudioEngine {
 
         if startMonitorsAutomatically {
             Task { @MainActor in
-                if self.permission.status == .authorized {
-                    self.processMonitor.start()
-                }
                 self.deviceMonitor.start()
                 self.bluetoothDeviceMonitor.start()
 
@@ -272,6 +335,7 @@ final class AudioEngine {
                 ddc.onProbeCompleted = { [weak self] in
                     self?.deviceVolumeMonitor.refreshAfterDDCProbe()
                     self?.refreshAllTapOutputStates()
+                    self?.halRouter.refreshUnclaimedSystemAudioGain()
                 }
                 ddc.start()
                 #endif
@@ -279,9 +343,21 @@ final class AudioEngine {
                 // Start device volume monitor AFTER deviceMonitor.start() populates devices
                 self.deviceVolumeMonitor.start()
 
-                self.applyPersistedSettings()
+                if self.audioEngineBackend == .halZeroDot && !self.customTapFactoryProvided {
+                    // Zero-Dot HAL mode: requires ZERO TCC permissions
+                    self.processMonitor.start()
+                    self.reconcileHALBackendState()
+                } else {
+                    (self.deviceVolumeMonitor as? DeviceVolumeMonitor)?.disengageVirtualDefaultRedirection()
+                    if self.permission.status == .authorized {
+                        self.processMonitor.start()
+                        self.applyPersistedSettings()
+                        self.startHealthMonitor()
+                    }
+                }
+
                 self.registerNewDevicesInPriority()
-                // Seed the confirmed default from whatever macOS has at startup
+                // Seed the confirmed default from whatever physical speaker is active at startup
                 self.lastConfirmedDefaultUID = self.deviceVolumeMonitor.defaultDeviceUID
                 if manager.appSettings.lockInputDevice {
                     self.restoreLockedInputDevice()
@@ -289,7 +365,7 @@ final class AudioEngine {
             }
         }
 
-        // Start process monitor when permission is granted
+        // Observe Process Tap permission grant whenever not yet authorized
         if startMonitorsAutomatically && permission.status != .authorized {
             observePermissionGranted()
         }
@@ -303,8 +379,10 @@ final class AudioEngine {
                 guard let self else { return }
                 if self.permission.status == .authorized {
                     self.processMonitor.start()
-                    self.applyPersistedSettings()
-                    self.startHealthMonitor()
+                    if self.audioEngineBackend == .processTap || self.customTapFactoryProvided {
+                        self.applyPersistedSettings()
+                        self.startHealthMonitor()
+                    }
                     self.logger.info("Audio capture authorized — process monitor started")
                 } else {
                     self.observePermissionGranted()
@@ -333,6 +411,12 @@ final class AudioEngine {
                     )
                 }
             }
+            if self.audioEngineBackend == .halZeroDot && !self.customTapFactoryProvided {
+                self.halRouter.refreshUnclaimedSystemAudioGain()
+                if deviceID == self.deviceVolumeMonitor.defaultDeviceID {
+                    self.halRouter.syncVirtualVolumeFromActivePhysicalDefault()
+                }
+            }
         }
 
         deviceVolumeMonitor.onMuteChanged = { [weak self] deviceID, isMuted in
@@ -345,6 +429,12 @@ final class AudioEngine {
                        self.outputVolumeBackend(for: deviceID) == .software {
                         tap.volume = self.effectiveVolume(for: tap.app.id, deviceUIDs: tap.currentDeviceUIDs)
                     }
+                }
+            }
+            if self.audioEngineBackend == .halZeroDot && !self.customTapFactoryProvided {
+                self.halRouter.refreshUnclaimedSystemAudioGain()
+                if deviceID == self.deviceVolumeMonitor.defaultDeviceID {
+                    self.halRouter.syncVirtualVolumeFromActivePhysicalDefault()
                 }
             }
         }
@@ -565,42 +655,130 @@ final class AudioEngine {
     }
 
     func start() {
-        // Monitors have internal guards against double-starting
-        if permission.status == .authorized {
-            processMonitor.start()
-        }
         deviceMonitor.start()
-        applyPersistedSettings()
-        if permission.status == .authorized {
-            startHealthMonitor()
+        if audioEngineBackend == .halZeroDot && !customTapFactoryProvided {
+            processMonitor.start()
+            reconcileHALBackendState()
+        } else {
+            if permission.status == .authorized {
+                processMonitor.start()
+            }
+            applyPersistedSettings()
+            if permission.status == .authorized {
+                startHealthMonitor()
+            }
         }
 
-        // Restore locked input device if feature is enabled
         if settingsManager.appSettings.lockInputDevice {
             restoreLockedInputDevice()
         }
 
-        logger.info("AudioEngine started")
+        logger.info("AudioEngine started (backend: \(self.audioEngineBackend.rawValue))")
     }
 
     func stop() {
         stopHealthMonitor()
         processMonitor.stop()
         deviceMonitor.stop()
+        teardownAllActiveControllers()
+        halRouter.stop()
+        logger.info("AudioEngine stopped")
+    }
+
+    /// Explicit shutdown for app termination. Restores macOS CoreAudio default output
+    /// back to the physical speaker when Zero-Dot HAL redirection was active.
+    func shutdown() {
+        stop()
+        halDriverManager.stopListening()
+        if !customTapFactoryProvided {
+            (deviceVolumeMonitor as? DeviceVolumeMonitor)?.disengageVirtualDefaultRedirection()
+        }
+        deviceVolumeMonitor.stop()
+        logger.info("AudioEngine shutdown complete")
+    }
+
+    // MARK: - Dual-Engine Hot-Swap & Hardware Passthrough
+
+    private func teardownAllActiveControllers() {
+        for (_, task) in pendingCleanup {
+            task.cancel()
+        }
+        pendingCleanup.removeAll()
+        staleCleanupTask?.cancel()
+        staleCleanupTask = nil
+
         for tap in taps.values {
             tap.invalidate()
         }
         taps.removeAll()
-        logger.info("AudioEngine stopped")
+        appliedPIDs.removeAll()
     }
 
-    /// Explicit shutdown for app termination. Ensures all listeners are cleaned up.
-    /// Call from applicationWillTerminate or equivalent lifecycle hook.
-    /// Note: For menu bar apps, process exit cleans up resources anyway, so this is optional.
-    func shutdown() {
-        stop()
-        deviceVolumeMonitor.stop()
-        logger.info("AudioEngine shutdown complete")
+    /// Live-switches FineTune between `.halZeroDot` (Zero-Dot HAL Driver) and `.processTap`
+    /// (CoreAudio Process Tap) without restarting the app, preserving all per-app EQ, volume, and routing.
+    func setAudioEngineBackend(_ newBackend: AudioEngineBackend) {
+        if settingsManager.appSettings.audioEngineBackend != newBackend {
+            settingsManager.appSettings.audioEngineBackend = newBackend
+        }
+        logger.info("Switching audio engine backend to \(newBackend.rawValue)")
+
+        teardownAllActiveControllers()
+
+        switch newBackend {
+        case .halZeroDot:
+            stopHealthMonitor()
+            _ = halDriverManager.refreshStatus(notifyIfChanged: false)
+            processMonitor.start()
+            reconcileHALBackendState()
+
+        case .processTap:
+            halRouter.stop()
+            (deviceVolumeMonitor as? DeviceVolumeMonitor)?.disengageVirtualDefaultRedirection()
+            lastConfirmedDefaultUID = deviceVolumeMonitor.defaultDeviceUID
+
+            if permission.status == .unknown {
+                permission.request()
+            }
+            if permission.status == .authorized {
+                processMonitor.start()
+                applyPersistedSettings()
+                startHealthMonitor()
+            } else {
+                observePermissionGranted()
+            }
+        }
+    }
+
+    /// Toggles 1-click Direct Hardware Passthrough (useful for low-latency AirPods HFP calls or DAW sessions)
+    /// while staying in Zero-Dot HAL Driver mode.
+    func setHALHardwarePassthrough(_ enabled: Bool) {
+        if settingsManager.appSettings.halHardwarePassthrough != enabled {
+            settingsManager.appSettings.halHardwarePassthrough = enabled
+        }
+        guard audioEngineBackend == .halZeroDot else { return }
+        reconcileHALBackendState()
+    }
+
+    /// Engages or disengages `FineTune Audio` virtual default redirection and `HALSharedOutputRouter`
+    /// based on current driver availability and passthrough toggle state.
+    func reconcileHALBackendState() {
+        guard !customTapFactoryProvided, audioEngineBackend == .halZeroDot else { return }
+
+        if halDriverManager.isDriverLoaded && !isHALHardwarePassthrough {
+            processMonitor.start()
+            if let realDVM = deviceVolumeMonitor as? DeviceVolumeMonitor {
+                _ = realDVM.engageVirtualDefaultRedirection(virtualDeviceID: halDriverManager.virtualDeviceID)
+            }
+            lastConfirmedDefaultUID = deviceVolumeMonitor.defaultDeviceUID
+            _ = halRouter.start()
+            halRouter.syncVirtualVolumeFromActivePhysicalDefault()
+            applyPersistedSettings()
+        } else {
+            teardownAllActiveControllers()
+            halRouter.stop()
+            (deviceVolumeMonitor as? DeviceVolumeMonitor)?.disengageVirtualDefaultRedirection()
+            lastConfirmedDefaultUID = deviceVolumeMonitor.defaultDeviceUID
+        }
     }
 
     // MARK: - Settings Reset
@@ -889,6 +1067,10 @@ final class AudioEngine {
             outputEchoTracker.increment(uid)
             lastConfirmedDefaultUID = uid
             routeFollowsDefaultApps(to: uid)
+            if audioEngineBackend == .halZeroDot && !customTapFactoryProvided {
+                halRouter.reconcileRenderers()
+                halRouter.syncVirtualVolumeFromActivePhysicalDefault()
+            }
         }
         return true
     }
@@ -1052,7 +1234,7 @@ final class AudioEngine {
     private func ensureTapWithDevices(for app: AudioApp, deviceUIDs: [String]) {
         guard !deviceUIDs.isEmpty else { return }
         guard taps[app.id] == nil else { return }
-        guard permission.status == .authorized else { return }
+        guard isCaptureReady else { return }
 
         let preferredTapSourceUID = preferredTapSourceDeviceUID(forOutputUIDs: deviceUIDs, isFollowsDefault: followsDefault.contains(app.id))
         do {
@@ -1079,7 +1261,7 @@ final class AudioEngine {
     }
 
     func applyPersistedSettings() {
-        guard permission.status == .authorized else { return }
+        guard isCaptureReady else { return }
 
         // Warm the AutoEQ cache for every (app, device) selection so that subsequent
         // tap activations can apply correction synchronously inside activate(initial:)
@@ -1213,7 +1395,7 @@ final class AudioEngine {
 
     private func ensureTapExists(for app: AudioApp, deviceUID: String) {
         guard taps[app.id] == nil else { return }
-        guard permission.status == .authorized else { return }
+        guard isCaptureReady else { return }
 
         let preferredTapSourceUID = preferredTapSourceDeviceUID(forOutputUIDs: [deviceUID], isFollowsDefault: followsDefault.contains(app.id))
         do {
@@ -1335,6 +1517,9 @@ final class AudioEngine {
 
     /// Called when device disappears - updates routing and switches taps immediately
     private func handleDeviceDisconnected(_ deviceUID: String, name deviceName: String) {
+        if audioEngineBackend == .halZeroDot && !customTapFactoryProvided {
+            halRouter.handlePhysicalDeviceDisconnected(uid: deviceUID)
+        }
         // Clean up alive watcher — use UID lookup since device is already removed from monitor
         removeAliveWatcher(forUID: deviceUID)
 
@@ -1760,6 +1945,10 @@ final class AudioEngine {
             // Genuine change to a live device — route followsDefault apps
             lastConfirmedDefaultUID = newDefaultUID
             routeFollowsDefaultApps(to: newDefaultUID)
+            if audioEngineBackend == .halZeroDot && !customTapFactoryProvided {
+                halRouter.reconcileRenderers()
+                halRouter.syncVirtualVolumeFromActivePhysicalDefault()
+            }
 
             let affectedApps = apps.filter { followsDefault.contains($0.id) }
             if !affectedApps.isEmpty {
@@ -1984,6 +2173,9 @@ final class AudioEngine {
     /// sample rate (A2DP↔SCO), so each tap's IOProc re-rates to match. Falls back to a full tap
     /// recreate if the in-controller recreation throws.
     private func handleBTDeviceSampleRateChanged(uid: String, newRate: Double) async {
+        if audioEngineBackend == .halZeroDot && !customTapFactoryProvided {
+            halRouter.handlePhysicalDeviceSampleRateChanged(uid: uid, newRate: newRate)
+        }
         logger.info("[RATE] BT output \(uid, privacy: .public) → \(newRate, format: .fixed(precision: 0)) Hz — recreating affected taps (clean dip)")
         let affected = taps.filter { $0.value.currentDeviceUIDs.contains(uid) }
         for (pid, tap) in affected {

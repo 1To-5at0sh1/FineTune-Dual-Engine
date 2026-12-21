@@ -22,15 +22,21 @@ struct AboutTab: View {
         VStack(spacing: 0) {
             Spacer()
 
-            VStack(spacing: 12) {
+            VStack(spacing: 10) {
                 Image(nsImage: NSApp.applicationIconImage ?? NSImage())
                     .resizable()
                     .interpolation(.high)
                     .frame(width: 96, height: 96)
 
-                Text("FineTune")
-                    .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+                VStack(spacing: 4) {
+                    Text("FineTune")
+                        .font(.system(size: 22, weight: .semibold))
+                        .foregroundStyle(DesignTokens.Colors.textPrimary)
+
+                    Text("Dual Engine")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                }
 
                 Text("Version \(versionShort) (\(buildNumber))")
                     .font(.system(size: 12, design: .monospaced))
@@ -38,24 +44,6 @@ struct AboutTab: View {
             }
 
             Spacer()
-
-            HStack(spacing: 8) {
-                AboutLinkChip(
-                    label: "Donate",
-                    icon: "heart.fill",
-                    hoverIcon: "heart.fill",
-                    hoverColor: .pink,
-                    url: DesignTokens.Links.support,
-                    isPrimary: true
-                )
-                AboutLinkChip(
-                    label: "Star on GitHub",
-                    icon: "star",
-                    hoverIcon: "star.fill",
-                    hoverColor: .yellow,
-                    url: URL(string: "https://github.com/ronitsingh10/FineTune")!
-                )
-            }
 
             footer
                 .padding(.top, 16)

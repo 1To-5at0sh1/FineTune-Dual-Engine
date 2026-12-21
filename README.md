@@ -28,7 +28,41 @@ Control the volume of every app independently, boost quiet ones up to 4x, route 
   <img src="assets/screenshot-eq.png" alt="FineTune showing the Brave Browser app row expanded with the EQ panel open and a Vocal Clarity preset selected" width="700">
 </p>
 
-## Install
+## Dual-Engine Fork (Zero-Dot HAL Driver + CoreAudio Process Tap)
+
+This fork of [ronitsingh10/FineTune](https://github.com/ronitsingh10/FineTune) (GPL-3.0) introduces a **Dual-Engine Audio Architecture** designed to keep macOS menu-bar privacy indicators (purple screen/system-audio dot and orange microphone dot) strictly reserved for genuine high-risk recording scenarios:
+
+| Feature | Engine 1: Zero-Dot HAL Driver (Default) | Engine 2: Process Tap (Upstream Driverless) |
+| :--- | :--- | :--- |
+| **Interception Mechanism** | Output-Only `AudioServerPlugIn` (`FineTuneHAL.driver`) + POSIX `shm_open` SPMC Ring Buffer + Pure-Output `AUHAL` | `AudioHardwareCreateProcessTap` + Private Aggregate Device |
+| **System Audio / Screen TCC** | **None (0 prompts)** | Required (`NSAudioCaptureUsageDescription`) |
+| **Purple Menu-Bar Dot** | **Never triggered** | Lit whenever any app plays audio |
+| **Orange Microphone Dot** | **Never triggered** (0 input streams in HAL & AUHAL) | Never triggered |
+| **Native `F10–F12` Media Keys** | Works natively via HAL volume/mute controls (even without Accessibility TCC) | Requires Accessibility TCC event tap |
+| **DSP & Routing Parity** | 100% shared (4x Boost, 10-band EQ, AutoEQ, ISO 226 Loudness, Multi-Device Output) | 100% shared |
+
+### Build & Run (Dual-Engine Fork)
+
+```bash
+# 1. Run lock-free shared-memory & 10-min +150 ppm crystal-drift verification test
+make test
+
+# 2. Build & install FineTuneHAL.driver + fail-safe LaunchAgent watchdog (prompts for sudo)
+make install-driver
+
+# 3. Build ad-hoc signed Release FineTune.app into ./build/FineTune.app
+make app
+open ./build/FineTune.app
+```
+
+Or open `FineTune.xcodeproj` directly in **Xcode 16+** and press **⌘R** — the integrated build phase compiles and bundles `FineTuneHAL.driver` into `FineTune.app/Contents/Resources/HALSupport/`, allowing one-click driver install/repair/uninstall and live engine hot-swapping from **Settings → Audio → Audio Engine**.
+
+To uninstall the HAL driver and restore direct physical output at any time:
+```bash
+make uninstall-driver
+```
+
+## Upstream Install
 
 **Homebrew** (recommended)
 
